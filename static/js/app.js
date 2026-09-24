@@ -93,9 +93,12 @@ function showToast(msg, type = 'info') {
 // 500).  Now: Content-Type only when sending a body; throw a readable error
 // when the response isn't JSON so callers show something meaningful.
 // Bug #16 fix: don't send Content-Type header on GET requests (no body).
-async function api(endpoint, method = 'GET', body = null) {
+// Uploads pass UPLOAD_TIMEOUT_MS: the server allows up to 95 s for the D2D transfer.
+const UPLOAD_TIMEOUT_MS = 100000;
+
+async function api(endpoint, method = 'GET', body = null, timeoutMs = 25000) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 25000);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const opts = { method, signal: ctrl.signal };
   if (body !== null) {
     opts.headers = { 'Content-Type': 'application/json' };
@@ -471,7 +474,7 @@ async function uploadBulk() {
       const data = await api('/api/upload', 'POST', {
         ip: tvIp, image: dataURL, matte,
         show: show && i === lastPendingIdx,
-      });
+      }, UPLOAD_TIMEOUT_MS);
       item.status = data.success ? 'done' : 'error';
       if (data.success) successCount++;
     } catch { item.status = 'error'; }
@@ -803,7 +806,7 @@ async function uploadToTV() {
   setProgress(55, 'Uploading to Frame TV… (this may take 20–40 s)');
   let data;
   try {
-    data = await api('/api/upload', 'POST', { ip: tvIp, image: dataURL, matte, show });
+    data = await api('/api/upload', 'POST', { ip: tvIp, image: dataURL, matte, show }, UPLOAD_TIMEOUT_MS);
   } catch (e) {
     showProgress(false); uploadBtn.disabled = false;
     showResult('error', 'Network error: ' + e.message); return;

@@ -1,6 +1,6 @@
 # Bug Bash Report — Frame TV Art Uploader
 
-**Date:** 2026-03-02
+**Date:** 2026-03-02 · **Updated:** 2026-09-24 (status column; bugs 17–19)
 **Files reviewed:** `app.py`, `static/js/app.js`, `templates/index.html`, `static/css/style.css`
 
 ---
@@ -243,23 +243,48 @@ const opts = { method, headers: { 'Content-Type': 'application/json' } };
 
 ---
 
+## 2026-09-24 audit — timeouts introduced by `a4eef73` / `f28c89e`
+
+### 17. Upload capped at 25 s — `app.py` `execute()`, `app.js` `api()`
+
+`a4eef73` put a 25 s deadline on every TV call and a 25 s client abort. Uploads use a 90 s D2D socket, so large images failed at 25 s. A retriable mid-transfer error (`broken pipe`, `connection`) would also have re-sent the upload.
+
+**Fix:** `execute(..., timeout=, retry=)`. Upload uses `timeout=_CONNECT_TIMEOUT + 5, retry=False`; the client passes `UPLOAD_TIMEOUT_MS` (100 s).
+
+### 18. Deadline didn't release the lock — `app.py` `execute()`
+
+The `with ThreadPoolExecutor` exit calls `shutdown(wait=True)`, so after the deadline `execute()` still waited for the stuck worker while holding the lock.
+
+**Fix:** explicit executor with `shutdown(wait=False)`. Covered by `test_timeout_releases_before_worker_finishes`.
+
+### 19. Thumbnail batch all-or-nothing — `app.py` `/api/artworks/thumbnails`
+
+Up to 12 sequential D2D fetches shared one 25 s deadline; one slow thumbnail discarded the whole batch and per-item errors were silently dropped.
+
+**Fix:** time budget between items, partial results returned on timeout, per-item failures logged, `retry=False`.
+
+---
+
 ## Summary Table
 
-| # | File | Severity | Summary |
-|---|------|----------|---------|
-| 1 | app.py:141 | 🔴 | `_connect()` failure skips retry loop |
-| 2 | app.js:308 | 🔴 | XSS via filename in bulk queue innerHTML |
-| 3 | app.js:739 | 🟡 | `artworksGrid.innerHTML` with server string |
-| 4 | app.js:89 | 🟡 | `api()` throws on non-JSON (413, 500) responses |
-| 5 | app.py:168 | 🟡 | 90 s timeout applies to all TV ops, not just connect |
-| 6 | app.py (all routes) | 🟡 | All errors return HTTP 200 |
-| 7 | app.js:222 | 🟡 | Object URL leaked on each image load |
-| 8 | app.js:457 | 🟡 | Pairing alert shown for all connection errors |
-| 9 | app.js:396 | 🟢 | Bulk "show after" logic broken for skipped/failed last item |
-| 10 | app.py:42 | 🟢 | Token file in project dir, not secure instance_path |
-| 11 | app.py:50 | 🟢 | IPv6 loopback accepted as TV IP |
-| 12 | app.py:83 | 🟢 | `display_timer` has no range/allowlist check |
-| 13 | app.js:449 | 🟢 | `tvIp` set before connection success |
-| 14 | app.js:506 | 🟢 | Upload UI stays visible after reconnect failure |
-| 15 | index.html | 🟢 | Missing ARIA attributes on tab/switch components |
-| 16 | app.js:90 | 🟢 | `Content-Type` sent on GET requests |
+| # | File | Severity | Summary | Status |
+|---|------|----------|---------|--------|
+| 1 | app.py:141 | 🔴 | `_connect()` failure skips retry loop | Fixed (in code) |
+| 2 | app.js:308 | 🔴 | XSS via filename in bulk queue innerHTML | Fixed (in code) |
+| 3 | app.js:739 | 🟡 | `artworksGrid.innerHTML` with server string | Fixed (in code) |
+| 4 | app.js:89 | 🟡 | `api()` throws on non-JSON (413, 500) responses | Fixed (in code) |
+| 5 | app.py:168 | 🟡 | 90 s timeout applies to all TV ops, not just connect | Fixed (in code) |
+| 6 | app.py (all routes) | 🟡 | All errors return HTTP 200 | Fixed (in code) |
+| 7 | app.js:222 | 🟡 | Object URL leaked on each image load | Fixed (in code) |
+| 8 | app.js:457 | 🟡 | Pairing alert shown for all connection errors | Fixed (in code) |
+| 9 | app.js:396 | 🟢 | Bulk "show after" logic broken for skipped/failed last item | Fixed (in code) |
+| 10 | app.py:42 | 🟢 | Token file in project dir, not secure instance_path | Fixed (in code) |
+| 11 | app.py:50 | 🟢 | IPv6 loopback accepted as TV IP | Fixed (in code) |
+| 12 | app.py:83 | 🟢 | `display_timer` has no range/allowlist check | Fixed (in code) |
+| 13 | app.js:449 | 🟢 | `tvIp` set before connection success | Fixed (in code) |
+| 14 | app.js:506 | 🟢 | Upload UI stays visible after reconnect failure | Fixed (in code) |
+| 15 | index.html | 🟢 | Missing ARIA attributes on tab/switch components | Fixed (in code) |
+| 16 | app.js:90 | 🟢 | `Content-Type` sent on GET requests | Fixed (in code) |
+| 17 | app.py, app.js | 🔴 | Upload capped at 25 s; retriable errors re-sent upload | Fixed — needs TV check |
+| 18 | app.py | 🟡 | Deadline didn't release lock until worker finished | Fixed |
+| 19 | app.py | 🟡 | Thumbnail batch all-or-nothing; errors swallowed | Fixed — needs TV check |

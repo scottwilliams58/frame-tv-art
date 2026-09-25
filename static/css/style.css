@@ -167,22 +167,20 @@ html, body {
 }
 
 /* ── Hidden-by-default elements (JS overrides display when needed) ──
-   These mirror the HTML style="display:none" attributes. Having them in CSS
-   too means that if Lucide or anything else clears the inline style, the
-   elements fall back to hidden rather than their natural block/flex value. */
+   The CSP blocks inline style attributes, so initial visibility lives here.
+   JS shows/hides via element.style.display (CSSOM), which CSP allows. */
 #cropWrapper, #cropControls,
 #bulkHint, #bulkQueue,
 #cardArtworks, #cardUpload,
 #uploadBtn, #uploadBulkBtn,
 #progressWrap,
 #resultSuccess, #resultError,
-#statusChip,
+#statusChip, #pairingAlert,
 #panel-artmode,
 #amDisplay, #amAppearance, #amMotion, #amActions,
 #amSuccess, #amError { display: none; }
 
-/* File inputs are never rendered visually — !important prevents any
-   accidental show even if inline style is stripped */
+/* File inputs are never rendered visually */
 #fileInput, #fileInputBulk { display: none !important; }
 
 /* ── Crop controls ── */
@@ -941,3 +939,14 @@ svg.lucide {
   }
   .panel--right { order: -1; }
 }
+
+/* ── Layout modifiers (replace inline style attributes blocked by CSP) ── */
+.alert--spaced { margin-top: 10px; }
+.field-label--spaced { margin-top: 14px; }
+.card-body--empty { text-align: center; padding: 28px 16px; gap: 10px; }
+.card-body--row { flex-direction: row; gap: 8px; }
+.card-body--flush-top { padding-top: 0; }
+.empty-icon { width: 32px !important; height: 32px !important; color: var(--muted); }
+.setting-row--tight { margin-bottom: 6px; }
+.setting-name--block { display: block; margin-bottom: 10px; }
+.btn--fill { flex: 1; }

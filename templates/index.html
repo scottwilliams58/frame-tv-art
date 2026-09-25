@@ -46,20 +46,20 @@
           <p class="upload-title">Drop an image here</p>
           <p class="upload-sub">or <button class="link-btn" id="browseBtn">browse files</button></p>
           <p class="upload-hint">JPEG · PNG · WEBP · HEIC</p>
-          <p class="upload-hint bulk-hint" id="bulkHint" style="display:none">Multiple files accepted in bulk mode</p>
+          <p class="upload-hint bulk-hint" id="bulkHint">Multiple files accepted in bulk mode</p>
         </div>
 
-        <div class="crop-wrapper" id="cropWrapper" style="display:none">
+        <div class="crop-wrapper" id="cropWrapper">
           <img id="cropImage" alt="Image to crop" />
         </div>
 
       </div>
 
-      <input type="file" id="fileInput" accept="image/*" style="display:none" />
-      <input type="file" id="fileInputBulk" accept="image/*" multiple style="display:none" />
+      <input type="file" id="fileInput" accept="image/*" />
+      <input type="file" id="fileInputBulk" accept="image/*" multiple />
 
       <!-- Single mode: crop controls -->
-      <div class="crop-controls" id="cropControls" style="display:none">
+      <div class="crop-controls" id="cropControls">
         <div class="control-row">
           <span class="control-label">Ratio</span>
           <div class="btn-group" id="ratioGroup">
@@ -84,7 +84,7 @@
       </div>
 
       <!-- Bulk mode: queue -->
-      <div class="bulk-queue" id="bulkQueue" style="display:none">
+      <div class="bulk-queue" id="bulkQueue">
         <div class="bulk-queue-header">
           <span class="bulk-queue-count" id="bulkCount">0 images</span>
           <div class="btn-group">
@@ -115,11 +115,11 @@
             <button class="btn-primary" id="connectBtn">Connect</button>
           </div>
           <p class="field-hint">Settings → General → Network → Network Status</p>
-          <div class="status-chip" id="statusChip" style="display:none">
+          <div class="status-chip" id="statusChip">
             <span class="status-dot" id="statusDot"></span>
             <span id="statusText"></span>
           </div>
-          <div class="alert alert--info" style="margin-top:10px;display:none" id="pairingAlert">
+          <div class="alert alert--info alert--spaced" id="pairingAlert">
             <strong>First-time pairing:</strong> Accept the connection request that appears on your TV screen.
           </div>
         </div>
@@ -139,7 +139,7 @@
       <!-- ── Upload Tab ── -->
       <div class="tab-content" id="panel-upload">
 
-        <div class="card" id="cardUpload" style="display:none">
+        <div class="card" id="cardUpload">
           <div class="card-header">
             <i data-lucide="send"></i>
             <span id="uploadCardTitle">Send to TV</span>
@@ -150,7 +150,7 @@
               <option value="none">None (full bleed)</option>
             </select>
 
-            <label class="field-label" style="margin-top:14px">Resolution</label>
+            <label class="field-label field-label--spaced">Resolution</label>
             <select class="select" id="resolutionSelect">
               <option value="3840,2160">4K — 3840 × 2160 (recommended)</option>
               <option value="1920,1080">FHD — 1920 × 1080</option>
@@ -162,29 +162,29 @@
             </div>
 
             <!-- Single mode button -->
-            <button class="btn-send" id="uploadBtn" style="display:none">
+            <button class="btn-send" id="uploadBtn">
               <i data-lucide="upload"></i>
               Send to Frame TV
             </button>
 
             <!-- Bulk mode button -->
-            <button class="btn-send" id="uploadBulkBtn" style="display:none">
+            <button class="btn-send" id="uploadBulkBtn">
               <i data-lucide="layers"></i>
               <span id="uploadBulkLabel">Upload All to Frame TV</span>
             </button>
 
             <!-- Progress -->
-            <div class="progress-wrap" id="progressWrap" style="display:none">
+            <div class="progress-wrap" id="progressWrap">
               <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
               <span class="progress-label" id="progressLabel">Preparing image…</span>
             </div>
 
             <!-- Result -->
-            <div class="result-msg success" id="resultSuccess" style="display:none">
+            <div class="result-msg success" id="resultSuccess">
               <i data-lucide="check-circle"></i>
               <span id="resultSuccessText"></span>
             </div>
-            <div class="result-msg error" id="resultError" style="display:none">
+            <div class="result-msg error" id="resultError">
               <i data-lucide="alert-circle"></i>
               <span id="resultErrorText"></span>
             </div>
@@ -192,7 +192,7 @@
         </div>
 
         <!-- My Artworks -->
-        <div class="card" id="cardArtworks" style="display:none">
+        <div class="card" id="cardArtworks">
           <div class="card-header">
             <i data-lucide="layout-grid"></i>
             My Artworks on TV
@@ -210,18 +210,18 @@
       </div><!-- /panel-upload -->
 
       <!-- ── Art Mode Tab ── -->
-      <div class="tab-content" id="panel-artmode" style="display:none">
+      <div class="tab-content" id="panel-artmode">
 
         <!-- Not connected notice -->
         <div class="card" id="amNotConnected">
-          <div class="card-body" style="text-align:center;padding:28px 16px;gap:10px">
-            <i data-lucide="wifi-off" style="width:32px;height:32px;color:var(--muted)"></i>
+          <div class="card-body card-body--empty">
+            <i data-lucide="wifi-off" class="empty-icon"></i>
             <p class="muted">Connect to your TV to manage Art Mode settings.</p>
           </div>
         </div>
 
         <!-- Display settings -->
-        <div class="card" id="amDisplay" style="display:none">
+        <div class="card" id="amDisplay">
           <div class="card-header">
             <i data-lucide="tv-2"></i>
             Display
@@ -280,7 +280,7 @@
         </div>
 
         <!-- Appearance -->
-        <div class="card" id="amAppearance" style="display:none">
+        <div class="card" id="amAppearance">
           <div class="card-header">
             <i data-lucide="palette"></i>
             Appearance
@@ -289,7 +289,7 @@
 
             <!-- Brightness -->
             <div class="setting-col">
-              <div class="setting-row" style="margin-bottom:6px">
+              <div class="setting-row setting-row--tight">
                 <span class="setting-name"><i data-lucide="sun" class="setting-icon"></i> Brightness</span>
                 <span class="slider-val" id="brightnessVal">5</span>
               </div>
@@ -300,7 +300,7 @@
 
             <!-- Color temperature -->
             <div class="setting-col">
-              <span class="setting-name" style="display:block;margin-bottom:10px">
+              <span class="setting-name setting-name--block">
                 <i data-lucide="thermometer" class="setting-icon"></i> Color Temperature
               </span>
               <div class="btn-group" id="colorTempGroup">
@@ -326,7 +326,7 @@
         </div>
 
         <!-- Motion detection -->
-        <div class="card" id="amMotion" style="display:none">
+        <div class="card" id="amMotion">
           <div class="card-header">
             <i data-lucide="activity"></i>
             Motion
@@ -369,20 +369,20 @@
         </div>
 
         <!-- Fetch / Save actions -->
-        <div class="card" id="amActions" style="display:none">
-          <div class="card-body" style="flex-direction:row;gap:8px">
-            <button class="btn-secondary" style="flex:1" id="fetchSettings">
+        <div class="card" id="amActions">
+          <div class="card-body card-body--row">
+            <button class="btn-secondary btn--fill" id="fetchSettings">
               <i data-lucide="download"></i> Fetch from TV
             </button>
-            <button class="btn-primary" style="flex:1" id="saveSettings">
+            <button class="btn-primary btn--fill" id="saveSettings">
               <i data-lucide="save"></i> Save to TV
             </button>
           </div>
-          <div class="card-body" style="padding-top:0">
-            <div class="result-msg success" id="amSuccess" style="display:none">
+          <div class="card-body card-body--flush-top">
+            <div class="result-msg success" id="amSuccess">
               <i data-lucide="check-circle"></i><span id="amSuccessText"></span>
             </div>
-            <div class="result-msg error" id="amError" style="display:none">
+            <div class="result-msg error" id="amError">
               <i data-lucide="alert-circle"></i><span id="amErrorText"></span>
             </div>
           </div>

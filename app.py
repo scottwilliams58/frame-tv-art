@@ -340,6 +340,40 @@ _CONNECT_TIMEOUT = 90
 # Reduced socket timeout for normal API commands after the connection is
 # established.  Bug #5 fix: previously all ops used the full 90 s timeout.
 _OP_TIMEOUT = 20
+# The TV drops idle connections. Before reusing one that sat unused this long,
+# ping it and replace it unless the TV answers in time.
+_IDLE_CHECK_AFTER = 5
+_PING_TIMEOUT = 2
+
+
+def _connection_answers(art) -> bool:
+    """Ping the TV over art's WebSocket; False means the connection is unusable.
+
+    art.is_alive() can't tell: it stays True after the TV closes its end, and the
+    next command then fails with a parse error that doesn't look like a lost
+    connection.
+    """
+    from websocket import ABNF
+    ws = art.connection
+    timeout = ws.gettimeout()
+    try:
+        ws.settimeout(_PING_TIMEOUT)
+        ws.ping()
+        deadline = time.monotonic() + _PING_TIMEOUT
+        while time.monotonic() < deadline:
+            # Events the TV sent while we were idle are skipped: replies are
+            # matched by request ID, so nothing is waiting for them.
+            opcode, _ = ws.recv_data_frame(control_frame=True)
+            if opcode == ABNF.OPCODE_PONG:
+                ws.settimeout(timeout)
+                return True
+            if opcode == ABNF.OPCODE_CLOSE:
+                logger.info('TV closed the idle connection')
+                return False
+        logger.info('TV did not answer a ping')
+    except Exception as e:
+        logger.info('Idle connection is dead: %s', e or type(e).__name__)
+    return False
 
 
 class TVConnection:
@@ -348,6 +382,7 @@ class TVConnection:
     def __init__(self):
         self._art = None
         self._lock = threading.Lock()
+        self._last_used = 0.0
 
     # ------------------------------------------------------------------
     def execute(self, ip: str, fn, timeout: float = _OP_TIMEOUT + 5, retry: bool = True):
@@ -364,14 +399,18 @@ class TVConnection:
         with self._lock:
             for attempt in range(2):
                 try:
-                    if self._art is None or not self._art.is_alive():
+                    if self._art is None or not self._art.is_alive() or (
+                            time.monotonic() - self._last_used >= _IDLE_CHECK_AFTER
+                            and not _connection_answers(self._art)):
                         self._connect(ip)
                     # Not a `with` block: its exit waits for the worker, which
                     # would hold the lock past the deadline.
                     _ex = concurrent.futures.ThreadPoolExecutor(max_workers=1)
                     _fut = _ex.submit(fn, self._art)
                     try:
-                        return _fut.result(timeout=timeout)
+                        result = _fut.result(timeout=timeout)
+                        self._last_used = time.monotonic()
+                        return result
                     except concurrent.futures.TimeoutError:
                         self._close_art()
                         raise TimeoutError(f'TV did not respond within {timeout}s')
@@ -661,6 +700,43 @@ def select():
         return jsonify({'success': True})
     except Exception as e:
         return jsonify(_err('Could not select artwork', e)), 502
+
+
+@app.route('/api/artworks/delete', methods=['POST'])
+def delete_artworks():
+    data = request.get_json()
+    ip          = (data or {}).get('ip', '').strip()
+    content_ids = (data or {}).get('content_ids')
+    if not ip:
+        return jsonify(_err('IP address is required')), 400
+    if not validate_ip(ip):
+        return jsonify(_err('Invalid IP address')), 400
+    if not isinstance(content_ids, list) or not content_ids:
+        return jsonify(_err('No artworks selected')), 400
+    if not all(isinstance(c, str) and validate_content_id(c) for c in content_ids):
+        return jsonify(_err('Invalid content ID')), 400
+    content_ids = list(dict.fromkeys(content_ids))
+
+    from samsungtvws.exceptions import ResponseError
+
+    def do_delete(a):
+        try:
+            a.delete_list(content_ids)
+        except ResponseError as e:
+            # One artwork the TV won't delete can fail a batch that partly worked.
+            logger.warning('TV rejected part of a delete: %s', e)
+        # The list shows what was really deleted; the TV's reply may not.
+        left = {i.get('content_id') for i in a.available() or []}
+        return [c for c in content_ids if c in left]
+
+    try:
+        # retry=False: never re-send a delete the user confirmed once.
+        kept = get_tv_conn(ip).execute(
+            ip, do_delete, timeout=2 * _OP_TIMEOUT + 5, retry=False)
+    except Exception as e:
+        return jsonify(_err('Could not confirm the removal with the TV', e)), 502
+    deleted = [c for c in content_ids if c not in kept]
+    return jsonify({'success': True, 'deleted': deleted, 'kept': kept})
 
 
 @app.route('/api/artmode', methods=['POST'])

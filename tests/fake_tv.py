@@ -11,12 +11,14 @@ from samsungtvws.exceptions import ResponseError
 
 
 class FakeTVArt(SamsungTVArt):
-    def __init__(self, *args, legacy_slideshow=False, **kwargs):
+    def __init__(self, *args, legacy_slideshow=False, artworks=(), locked=(), **kwargs):
         super().__init__(*args or ('192.168.50.7',), **kwargs)
         self.legacy_slideshow = legacy_slideshow
         self.artmode = 'on'
         self.switches_itself_on = False   # turn Art Mode on when a setting changes
-        self.sent = []   # every set_* request, in order
+        self.artworks = list(artworks)   # content IDs, repeats allowed
+        self.locked = set(locked)        # IDs the TV refuses to delete
+        self.sent = []   # every set_* and delete request, in order
         self.settings = {
             'brightness': '7', 'color_temperature': '-2', 'motion_timer': '30',
             'motion_sensitivity': '3', 'brightness_sensor_setting': 'on',
@@ -24,7 +26,7 @@ class FakeTVArt(SamsungTVArt):
         self.slideshow = {'value': '15', 'type': 'shuffleslideshow', 'category_id': 'MY-C0004'}
 
     def _request_json(self, request, *, wait_for_sub_event=None, **params):
-        if request.startswith('set_'):
+        if request.startswith(('set_', 'delete_')):
             self.sent.append((request, params))
         if request.endswith('slideshow_status') and self.legacy_slideshow:
             raise ResponseError(f'`{request}` request failed with error number -1')
@@ -35,6 +37,14 @@ class FakeTVArt(SamsungTVArt):
             return {}
         if request.startswith('set_') and self.switches_itself_on:
             self.artmode = 'on'
+        if request == 'get_content_list':
+            return {'content_list': json.dumps([{'content_id': c} for c in self.artworks])}
+        if request == 'delete_image_list':
+            ids = {i['content_id'] for i in params['content_id_list']}
+            self.artworks = [c for c in self.artworks if c not in ids - self.locked]
+            if ids & self.locked:
+                raise ResponseError(f'`{request}` request failed with error number -1')
+            return {'content_id_list': json.dumps(params['content_id_list'])}
         if request == 'get_artmode_settings':
             items = [{'item': k, 'value': v} for k, v in self.settings.items()]
             return {'event': 'artmode_settings', 'data': json.dumps(items)}

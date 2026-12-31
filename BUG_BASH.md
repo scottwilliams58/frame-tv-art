@@ -279,7 +279,10 @@ Checked against a simulated TV (`tests/fake_tv.py`), not a real one.
 - **27. Only the first 12 artworks got thumbnails.** **Fix:** load as they scroll into view, 4 per request.
 - **28. `Frame TV Art.app` and `.claude/launch.json` pointed at old folders.** **Fix:** both find the project relative to themselves.
 
-**Still open:** the 1-10 brightness range is unconfirmed on the TV. The Figma Code Connect files need node IDs, but the file named in `figma.config.json` is empty.
+- **29. Thumbnails never loaded on the real TV.** `get_thumbnail()` gets no answer from a QN50LS03DAFXZA (art API 5.0.1.0), so each request held the connection for 25 s. **Fix:** use `get_thumbnail_list()`, which returns four in about 1 s.
+- **30. Brightness could not be 0.** The TV reports a range of 0 to 10; the slider and validation started at 1. **Fix:** allow 0.
+
+**Still open:** The Figma Code Connect files need node IDs, but the file named in `figma.config.json` is empty.
 
 ---
 
@@ -315,3 +318,5 @@ Checked against a simulated TV (`tests/fake_tv.py`), not a real one.
 | 26 | app.js | 🟡 | Bulk upload stretched non-16:9 crops | Fixed |
 | 27 | app.js | 🟢 | Only 12 artworks got thumbnails | Fixed — needs TV check |
 | 28 | Frame TV Art.app | 🟢 | Launcher pointed at an old folder | Fixed — needs Mac check |
+| 29 | app.py | 🟡 | Thumbnails never loaded on the real TV | Fixed (checked on TV) |
+| 30 | app.py, index.html | 🟢 | Brightness could not be set to 0 | Fixed — saving 0 needs TV check |

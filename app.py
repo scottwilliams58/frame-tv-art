@@ -114,8 +114,8 @@ def validate_artmode_settings(s: dict) -> list:
     if 'brightness' in s:
         try:
             val = int(s['brightness'])
-            if not (1 <= val <= 10):
-                errors.append('brightness must be 1–10')
+            if not (0 <= val <= 10):
+                errors.append('brightness must be 0–10')
         except (TypeError, ValueError):
             errors.append('brightness must be an integer')
     # Bug #12 fix: was int()-only check with no range/allowlist.
@@ -597,29 +597,20 @@ def artwork_thumbnails():
         if not validate_content_id(cid):
             return jsonify(_err(f'Invalid content_id: {cid}')), 400
 
-    # Filled incrementally so thumbnails fetched before a timeout still return.
-    thumbnails = {}
-    deadline = time.monotonic() + _OP_TIMEOUT
-
-    def do_batch(a):
-        for cid in id_list:
-            if time.monotonic() >= deadline:
-                break
-            try:
-                raw = a.get_thumbnail(cid)   # single string -> bytearray | None
-                if raw:
-                    thumbnails[cid] = 'data:image/jpeg;base64,' + base64.b64encode(bytes(raw)).decode()
-            except Exception as e:
-                logger.warning('thumbnail %s failed: %s', cid, e)
-
     try:
-        get_tv_conn(ip).execute(ip, do_batch, retry=False)
+        # get_thumbnail() gets no answer from 2024 Frames; the list call does.
+        files = get_tv_conn(ip).execute(
+            ip, lambda a: a.get_thumbnail_list(id_list), retry=False)
     except Exception as e:
-        if not thumbnails:
-            return jsonify(_err('Could not fetch thumbnails', e)), 502
-        logger.warning('thumbnails: returning %d of %d after error: %s',
-                       len(thumbnails), len(id_list), e)
-    return jsonify({'success': True, 'thumbnails': dict(thumbnails)})
+        return jsonify(_err('Could not fetch thumbnails', e)), 502
+
+    # Files come back named "<content_id>.jpg".
+    thumbnails = {
+        os.path.splitext(name)[0]:
+            'data:image/jpeg;base64,' + base64.b64encode(bytes(data)).decode()
+        for name, data in files.items()
+    }
+    return jsonify({'success': True, 'thumbnails': thumbnails})
 
 
 @app.route('/api/select', methods=['POST'])

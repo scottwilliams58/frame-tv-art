@@ -92,3 +92,14 @@ def test_mattes_accept_the_older_list_answer():
         {'matte_type': 'modern_black', 'color': []},
         {'matte_type': 'panel', 'color': ['sand']},
     ]
+
+
+def test_brightness_zero_is_valid(tv, client):
+    assert save(client, brightness=0).get_json()['success']
+    assert tv.settings['brightness'] == 0
+
+
+def test_thumbnails_are_keyed_by_content_id(tv, client):
+    data = client.get(f'/api/artworks/thumbnails?ip={IP}&ids=MY_F0002,MY_F0003').get_json()
+    assert set(data['thumbnails']) == {'MY_F0002', 'MY_F0003'}
+    assert data['thumbnails']['MY_F0002'].startswith('data:image/jpeg;base64,')

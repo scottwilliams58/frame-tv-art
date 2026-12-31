@@ -42,3 +42,7 @@ class FakeTVArt(SamsungTVArt):
         elif request.startswith('set_'):
             self.settings[request[len('set_'):]] = params.get('value')
         return {}
+
+    def get_thumbnail_list(self, content_id_list=None):
+        # A real 2024 Frame names each file "<content_id>.jpg".
+        return {f'{cid}.jpg': bytearray(b'jpeg') for cid in content_id_list}

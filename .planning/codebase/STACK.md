@@ -1,128 +1,70 @@
-# STACK.md — Technology Stack
+# Stack
 
-## Languages
+_Checked against the code on 2026-12-31 (`b73a59b`)._
 
-| Layer    | Language           | Version constraint |
-|----------|--------------------|--------------------|
-| Backend  | Python 3           | `python3` (no pin; system interpreter) |
-| Frontend | HTML5 / CSS3       | Static, no transpile |
-| Frontend | JavaScript (ES2020+) | Vanilla; uses `async/await`, `fetch`, `Canvas API` |
-| Launcher | Zsh shell          | macOS `.command` double-click launcher |
-| Dev util | Bash               | `run.sh` thin wrapper |
+## Languages and runtime
 
-## Runtime
+| Part | Uses |
+|---|---|
+| Backend | Python 3, no version pinned |
+| Frontend | HTML, CSS and plain JavaScript; no framework, bundler or transpiler |
+| Launchers | Bash (`run.sh`, the `.app`), Zsh (`.command`) |
+| Design script | Node 18 or later, only for `scripts/figma-tokens.js` |
 
-- **Python 3** — system install, invoked via `python3 app.py`
-- **No virtual environment committed** — `venv/` and `env/` are `.gitignore`d; operators are expected to create their own
-- **Port** — `5001` (default); overridable via `PORT` env var
-- **Host** — `127.0.0.1` (default); overridable via `FRAME_TV_HOST` env var
-- **Flask instance path** — `~/.cache/frame-tv-art` (mode `0700`); kept off `/tmp`
-- **Upload temp dir** — `<repo>/uploads/` (gitignored); cleaned up after each request
-- **Token file** — `<repo>/samsung_tv_token.txt` (gitignored); permissions set to `0600` at runtime
+The app runs on Flask's built-in server with `threaded=True`.
 
-## Backend Framework
+## Python packages (`requirements.txt`)
 
-**Flask >= 3.0.0** (`flask>=3.0.0` in `requirements.txt`)
+| Package | Constraint | Role |
+|---|---|---|
+| `flask` | `>=3.0.0,<4` | Web server and routing |
+| `samsungtvws` | `==3.0.4` | TV client (`SamsungTVArt`) |
+| `Pillow` | `>=10.0.0,<14` | Decode and re-encode images |
+| `websocket-client` | `>=1.6.0,<2` | Transport for `samsungtvws`, and the ping in `_connection_answers()` |
 
-- `Flask` app object defined in `/Users/scottwilliams/Documents/Claude Code/frame-tv-art/app.py`
-- `render_template` — Jinja2 template engine (bundled with Flask) for `templates/index.html`
-- `request`, `jsonify` — standard Flask request/response helpers
-- `app.config['MAX_CONTENT_LENGTH'] = 100 MB` — upload size guard
-- `threaded=True` — multi-threaded dev server
+`samsungtvws` is pinned exactly because the app overrides one of its internal methods (`_format_websocket_url`). Recheck that override before upgrading. `pytest` is needed for the tests but isn't listed.
 
-Routes defined in `app.py`:
+## Browser libraries (CDN, with integrity hashes)
 
-| Method | Path                    | Purpose                          |
-|--------|-------------------------|----------------------------------|
-| GET    | `/`                     | Serve single-page HTML UI        |
-| POST   | `/api/connect`          | Test TV reachability + art mode  |
-| POST   | `/api/upload`           | Upload JPEG artwork to TV        |
-| GET    | `/api/artworks`         | List artworks stored on TV       |
-| POST   | `/api/select`           | Display a stored artwork on TV   |
-| POST   | `/api/artmode`          | Toggle Art Mode on/off           |
-| GET    | `/api/artmode/settings` | Fetch Art Mode settings from TV  |
-| POST   | `/api/artmode/settings` | Save Art Mode settings to TV     |
-| GET    | `/api/mattes`           | Fetch supported matte list       |
+| Library | Version | Source |
+|---|---|---|
+| Cropper.js | 1.6.1 | cdnjs.cloudflare.com |
+| Lucide icons | 0.575.0 | unpkg.com |
 
-## Python Dependencies
+## Browser features used
 
-Source: `/Users/scottwilliams/Documents/Claude Code/frame-tv-art/requirements.txt`
+`fetch` with `AbortController`, Canvas, `<dialog>`, `IntersectionObserver`, the History API, drag and drop, and `localStorage`.
 
-| Package             | Version constraint | Role |
-|---------------------|--------------------|------|
-| `flask`             | `>=3.0.0`          | HTTP server and routing |
-| `samsungtvws`       | `>=2.6.0`          | Samsung TV WebSocket API client |
-| `Pillow`            | `>=10.0.0`         | Image decode, convert, resize, save |
-| `websocket-client`  | `>=1.6.0`          | WebSocket transport used by `samsungtvws` |
+`localStorage` keys:
 
-Standard library modules used: `os`, `re`, `base64`, `json`, `time`, `ipaddress`, `logging`, `io.BytesIO`
+| Key | Holds |
+|---|---|
+| `tvIp` | Last TV that connected |
+| `pendingSettings:<address>` | Settings not yet sent to that TV |
+| `tvIpPrefix` | Written by older versions; only read, to prefill the address |
 
-## Frontend Libraries (CDN, SRI-pinned)
+## Images
 
-Loaded in `/Users/scottwilliams/Documents/Claude Code/frame-tv-art/templates/index.html`:
-
-| Library      | Version  | Source                           | SRI hash present |
-|--------------|----------|----------------------------------|------------------|
-| Cropper.js   | 1.6.1    | cdnjs.cloudflare.com             | Yes (`sha384-…`)  |
-| Lucide icons | 0.575.0  | unpkg.com (UMD build)            | Yes (`sha384-…`)  |
-
-Both scripts and the Cropper CSS use `crossorigin="anonymous"` + `integrity` attributes (SRI enforcement).
-
-## Frontend Architecture
-
-Single-page application — no build step, no bundler, no framework.
-
-- `/Users/scottwilliams/Documents/Claude Code/frame-tv-art/static/js/app.js` — all application logic (~770 lines vanilla JS)
-- `/Users/scottwilliams/Documents/Claude Code/frame-tv-art/static/css/style.css` — all styling (~870 lines, CSS custom properties, dark theme)
-- `/Users/scottwilliams/Documents/Claude Code/frame-tv-art/templates/index.html` — Jinja2 template, single HTML file (~400 lines)
-
-Key browser APIs used: `fetch`, `Canvas 2D`, `FileReader`/`URL.createObjectURL`, `DataTransfer` (drag-and-drop), `localStorage` (none — state is in-memory only)
-
-## Image Processing
-
-Handled server-side in `app.py` using **Pillow**:
-
-- Accepted input formats: JPEG, PNG, WEBP, MPO (HEIC silently converted via PIL)
-- Output: JPEG, quality 95, optimized
-- Decompression bomb limit: `Image.MAX_IMAGE_PIXELS = 100_000_000` (~100 MP)
-- Client-side pre-processing: `Cropper.js` crop → `canvas.toDataURL('image/jpeg', 0.95)` → base64 payload in JSON POST body
-
-## Build Tools
-
-None. No package.json, no Makefile, no Dockerfile, no CI configuration.
-
-## Launch / Run Scripts
-
-| File | Shell | Purpose |
-|------|-------|---------|
-| `/Users/scottwilliams/Documents/Claude Code/frame-tv-art/run.sh` | Bash | Minimal wrapper: `cd` + `exec python3 app.py` |
-| `/Users/scottwilliams/Documents/Claude Code/frame-tv-art/Launch Frame TV Art.command` | Zsh | macOS double-click launcher: kills any prior instance on port 5001, starts server, waits for it to be ready, opens browser |
+- The browser decodes the picture, so HEIC works only where the browser can open it.
+- The page sends JPEG at quality 0.95, up to 3840×2160.
+- Pillow accepts up to 100 million pixels, converts to RGB and saves JPEG at quality 95.
 
 ## Configuration
 
-All configuration is via **environment variables** (no config file):
+| Variable | Default | Effect |
+|---|---|---|
+| `PORT` | `5001` | Port for `app.py`; the two launchers always assume 5001 |
+| `FRAME_TV_HOST` | `127.0.0.1` | Listen address; `0.0.0.0` opens it to the network |
+| `FLASK_DEBUG` | `0` | `1` turns on debug mode |
 
-| Env var          | Default       | Effect |
-|------------------|---------------|--------|
-| `PORT`           | `5001`        | HTTP listen port |
-| `FRAME_TV_HOST`  | `127.0.0.1`   | HTTP listen address |
-| `FLASK_DEBUG`    | `0`           | Enable Flask debug mode (set `'1'` to enable) |
+| Path | Purpose |
+|---|---|
+| `~/.cache/frame-tv-art/` | Flask instance folder, mode 0700 |
+| `~/.cache/frame-tv-art/samsung_tv_token.txt` | TV pairing token, mode 0600 |
+| `uploads/` | Temporary JPEGs, deleted after each upload |
 
-Runtime paths:
-- Instance path: `~/.cache/frame-tv-art/` (mode `0700`)
-- Upload temp: `<repo>/uploads/upload_temp.jpg` (deleted after each upload)
-- TV auth token: `<repo>/samsung_tv_token.txt` (mode `0600`)
+## Tooling
 
-## Security Hardening
-
-Implemented in `app.py`:
-
-- IP input validated via `ipaddress.ip_address()` — rejects hostnames (SSRF prevention)
-- Matte/content IDs validated against `^[A-Za-z0-9_\-]+$` regex
-- Art Mode settings validated with strict type/range checks before forwarding to TV
-- `Image.MAX_IMAGE_PIXELS` cap guards against decompression bombs
-- Flask `MAX_CONTENT_LENGTH` = 100 MB caps raw upload size
-- Frontend uses `textContent`/`setAttribute` (not `innerHTML`) for TV-sourced data (XSS prevention)
-- SRI hashes on all CDN resources
-- Token file permissions: `0600`; instance folder: `0700`
-- `FLASK_DEBUG` defaults to `'0'`
+- Tests: `pytest`, see `TESTING.md`.
+- No linter, formatter, type checker or CI is configured.
+- `package.json` only holds the `figma-tokens` script and has no dependencies.

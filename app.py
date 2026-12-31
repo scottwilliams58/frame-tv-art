@@ -631,6 +631,43 @@ def select():
         return jsonify(_err('Could not select artwork', e)), 502
 
 
+@app.route('/api/artworks/delete', methods=['POST'])
+def delete_artworks():
+    data = request.get_json()
+    ip          = (data or {}).get('ip', '').strip()
+    content_ids = (data or {}).get('content_ids')
+    if not ip:
+        return jsonify(_err('IP address is required')), 400
+    if not validate_ip(ip):
+        return jsonify(_err('Invalid IP address')), 400
+    if not isinstance(content_ids, list) or not content_ids:
+        return jsonify(_err('No artworks selected')), 400
+    if not all(isinstance(c, str) and validate_content_id(c) for c in content_ids):
+        return jsonify(_err('Invalid content ID')), 400
+    content_ids = list(dict.fromkeys(content_ids))
+
+    from samsungtvws.exceptions import ResponseError
+
+    def do_delete(a):
+        try:
+            a.delete_list(content_ids)
+        except ResponseError as e:
+            # One artwork the TV won't delete can fail a batch that partly worked.
+            logger.warning('TV rejected part of a delete: %s', e)
+        # The list shows what was really deleted; the TV's reply may not.
+        left = {i.get('content_id') for i in a.available() or []}
+        return [c for c in content_ids if c in left]
+
+    try:
+        # retry=False: never re-send a delete the user confirmed once.
+        kept = get_tv_conn(ip).execute(
+            ip, do_delete, timeout=2 * _OP_TIMEOUT + 5, retry=False)
+    except Exception as e:
+        return jsonify(_err('Could not confirm the removal with the TV', e)), 502
+    deleted = [c for c in content_ids if c not in kept]
+    return jsonify({'success': True, 'deleted': deleted, 'kept': kept})
+
+
 @app.route('/api/artmode', methods=['POST'])
 def artmode():
     data = request.get_json()

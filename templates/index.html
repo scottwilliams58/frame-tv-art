@@ -194,11 +194,18 @@
           <div class="card-header">
             <i data-lucide="layout-grid"></i>
             My Artworks on TV
+            <button class="btn-secondary btn-sm" id="selectArtworks">Select</button>
             <button class="btn-icon" id="refreshArtworks" data-tooltip="Refresh list">
               <i data-lucide="refresh-cw"></i>
             </button>
           </div>
           <div class="card-body">
+            <div class="artworks-bar" id="artworksBar" hidden>
+              <span id="artworksCount" aria-live="polite"></span>
+              <button class="btn-secondary btn-sm" id="cancelSelect">Cancel</button>
+              <button class="btn-danger btn-sm" id="removeArtworks" disabled>Remove from TV</button>
+            </div>
+            <div class="result-msg error" id="artworksError" role="alert" hidden></div>
             <div class="artworks-grid" id="artworksGrid">
               <span class="muted">Loading…</span>
             </div>
@@ -388,6 +395,16 @@
     </section>
   </main>
 </div>
+
+<dialog class="confirm" id="removeDialog" aria-labelledby="removeTitle" aria-describedby="removeText">
+  <h2 id="removeTitle"></h2>
+  <div class="confirm-thumbs" id="removeThumbs"></div>
+  <p id="removeText">This deletes from the TV itself and can't be undone.</p>
+  <div class="confirm-actions">
+    <button class="btn-secondary" id="removeCancel" autofocus>Cancel</button>
+    <button class="btn-danger" id="removeConfirm">Remove</button>
+  </div>
+</dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.js"
         integrity="sha384-jzwsV9ieM/KUDMeo+d8dc+jm0GEl7ywPNwg10alB5BodVuC/Kx9RpEnyrl2Om9zH"

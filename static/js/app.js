@@ -50,6 +50,17 @@ const resultErrorText = document.getElementById('resultErrorText');
 const cardArtworks    = document.getElementById('cardArtworks');
 const artworksGrid    = document.getElementById('artworksGrid');
 const refreshArtworks = document.getElementById('refreshArtworks');
+const selectArtworks  = document.getElementById('selectArtworks');
+const artworksBar     = document.getElementById('artworksBar');
+const artworksCount   = document.getElementById('artworksCount');
+const cancelSelect    = document.getElementById('cancelSelect');
+const removeArtworks  = document.getElementById('removeArtworks');
+const artworksError   = document.getElementById('artworksError');
+const removeDialog    = document.getElementById('removeDialog');
+const removeTitle     = document.getElementById('removeTitle');
+const removeThumbs    = document.getElementById('removeThumbs');
+const removeCancel    = document.getElementById('removeCancel');
+const removeConfirm   = document.getElementById('removeConfirm');
 
 // Art Mode tab
 const amNotConnected  = document.getElementById('amNotConnected');
@@ -98,6 +109,8 @@ const UPLOAD_TIMEOUT_MS = 100000;
 // retries once, and adds up to 35 s of other calls.
 const CONNECT_TIMEOUT_MS = 225000;
 const PAIRING_HINT_MS = 5000;
+// Removing allows 45 s on the server, and can wait for a call already running.
+const DELETE_TIMEOUT_MS = 75000;
 
 async function api(endpoint, method = 'GET', body = null, timeoutMs = 25000) {
   const ctrl = new AbortController();
@@ -844,7 +857,10 @@ function showResult(type, msg) {
 /* ════════════════════════════════════════
    MY ARTWORKS
    ════════════════════════════════════════ */
-refreshArtworks.addEventListener('click', loadArtworks);
+refreshArtworks.addEventListener('click', () => {
+  artworksError.hidden = true;
+  loadArtworks();
+});
 
 /* Thumbnails load as artworks scroll into view. Batches are small because the
    TV handles one request at a time, so a long batch would block a tap. */
@@ -869,7 +885,8 @@ function watchThumbnails() {
     loading = true;
     // Stop when the list was reloaded or the TV disconnected
     while (queue.length && observer === thumbObserver && tvConnected) {
-      const batch = queue.splice(0, THUMB_BATCH);
+      const batch = queue.splice(0, THUMB_BATCH).filter(el => el.isConnected);
+      if (!batch.length) continue;   // removed from the TV while waiting
       const ids = batch.map(el => el.dataset.artId).join(',');
       try {
         const data = await api(
@@ -897,6 +914,7 @@ function showThumbnail(el, url) {
 
 async function loadArtworks() {
   if (!tvConnected) return;
+  setSelectMode(false);
   artworksGrid.innerHTML = '<span class="muted">Loading…</span>';
   try {
     const data = await api(`/api/artworks?ip=${encodeURIComponent(tvIp)}`);
@@ -909,7 +927,10 @@ async function loadArtworks() {
       artworksGrid.appendChild(errSpan);
       return;
     }
-    const list = data.artworks || [];
+    // The TV lists an artwork once per category it is in; show each one once.
+    const seen = new Set();
+    const list = (data.artworks || []).filter(({ content_id: id }) =>
+      !id || (!seen.has(id) && seen.add(id)));
     if (!list.length) { artworksGrid.innerHTML = '<span class="muted">No uploaded artworks found.</span>'; return; }
     artworksGrid.innerHTML = '';
     list.forEach(item => {
@@ -931,7 +952,13 @@ async function loadArtworks() {
 
       div.appendChild(thumb);
       div.appendChild(label);
-      div.addEventListener('click', () => selectArtwork(id));
+      div.addEventListener('click', () => selecting ? toggleSelected(id) : selectArtwork(id));
+      div.addEventListener('keydown', e => {
+        if (selecting && (e.key === ' ' || e.key === 'Enter')) {
+          e.preventDefault();
+          toggleSelected(id);
+        }
+      });
       artworksGrid.appendChild(div);
     });
     lucide.createIcons();
@@ -947,4 +974,101 @@ async function selectArtwork(contentId) {
     showToast(data.success ? 'Displaying artwork on TV.' : (data.error || 'Could not select artwork.'),
               data.success ? 'success' : 'error');
   } catch { showToast('Request failed.', 'error'); }
+}
+
+/* ── Removing artworks ── */
+let selecting = false;
+let removing = false;
+const selectedIds = new Set();
+
+const plural = n => `${n} artwork${n === 1 ? '' : 's'}`;
+// Samsung's own art has "SAM-" IDs; only the user's uploads can be removed here.
+const canRemove = el => !el.dataset.artId.startsWith('SAM-');
+const artworkTiles = () => [...artworksGrid.querySelectorAll('.artwork-item')].filter(el => el.dataset.artId);
+
+function setSelectMode(on) {
+  selecting = on;
+  selectedIds.clear();
+  if (!on && removeDialog.open) removeDialog.close();
+  artworksBar.hidden = !on;
+  selectArtworks.hidden = on;
+  artworkTiles().forEach(el => {
+    el.classList.toggle('artwork-item--locked', on && !canRemove(el));
+    if (on && canRemove(el)) {
+      el.setAttribute('role', 'checkbox');
+      el.setAttribute('aria-label', `Artwork ${el.dataset.artId}`);
+      el.tabIndex = 0;
+    } else {
+      ['role', 'aria-label', 'aria-checked', 'tabindex'].forEach(a => el.removeAttribute(a));
+    }
+  });
+  showSelection();
+}
+
+function showSelection() {
+  const n = selectedIds.size;
+  artworksCount.textContent = removing ? `Removing ${plural(n)}…`
+    : n ? `${n} selected` : 'Click the artworks to remove';
+  removeArtworks.disabled = removing || !n;
+  cancelSelect.disabled = refreshArtworks.disabled = removing;
+  if (selecting) artworkTiles().filter(canRemove).forEach(el =>
+    el.setAttribute('aria-checked', String(selectedIds.has(el.dataset.artId))));
+}
+
+function toggleSelected(id) {
+  if (removing || !id) return;
+  if (id.startsWith('SAM-')) { showToast("This is Samsung's art, so it can't be removed here."); return; }
+  if (!selectedIds.delete(id)) selectedIds.add(id);
+  showSelection();
+}
+
+selectArtworks.addEventListener('click', () => {
+  if (!artworkTiles().some(canRemove)) { showToast('There are no uploaded artworks to remove.'); return; }
+  artworksError.hidden = true;
+  setSelectMode(true);
+});
+cancelSelect.addEventListener('click', () => setSelectMode(false));
+
+removeArtworks.addEventListener('click', () => {
+  removeTitle.textContent = `Remove ${plural(selectedIds.size)} from your TV?`;
+  removeThumbs.replaceChildren(...[...selectedIds].map(id =>
+    artworkTiles().find(el => el.dataset.artId === id).querySelector('.artwork-thumb').cloneNode(true)));
+  removeDialog.showModal();
+});
+removeCancel.addEventListener('click', () => removeDialog.close());
+removeConfirm.addEventListener('click', () => {
+  removeDialog.close();
+  removeSelected();
+});
+
+async function removeSelected() {
+  if (removing || !selectedIds.size) return;
+  const ids = [...selectedIds];
+  removing = true;
+  showSelection();
+  let data;
+  try {
+    data = await api('/api/artworks/delete', 'POST', { ip: tvIp, content_ids: ids }, DELETE_TIMEOUT_MS);
+  } catch { data = { success: false, error: 'Could not confirm the removal with the TV' }; }
+  removing = false;
+  setSelectMode(false);
+
+  if (!data.success) {
+    showArtworksError(`${data.error}. Some artworks may already be gone, so the list was refreshed.`);
+    loadArtworks();
+    return;
+  }
+  artworkTiles().filter(el => data.deleted.includes(el.dataset.artId)).forEach(el => el.remove());
+  if (!artworksGrid.children.length) {
+    artworksGrid.innerHTML = '<span class="muted">No uploaded artworks found.</span>';
+  }
+  if (data.deleted.length) showToast(`Removed ${plural(data.deleted.length)} from the TV.`, 'success');
+  if (data.kept.length) {
+    showArtworksError(`The TV didn't remove ${plural(data.kept.length)}. Refresh the list and try again.`);
+  }
+}
+
+function showArtworksError(msg) {
+  artworksError.textContent = msg;
+  artworksError.hidden = false;
 }

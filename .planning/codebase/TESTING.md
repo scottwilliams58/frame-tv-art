@@ -1,6 +1,6 @@
 # Testing
 
-_Checked against the code on 2026-12-31 (`b73a59b`): 42 tests pass._
+_Checked against the code on 2026-12-31 : 48 tests pass._
 
 ## Running
 
@@ -11,7 +11,7 @@ python3 -m pytest tests/ -v
 
 No TV is needed. The suite takes a few seconds. There is no CI, so run it before merging.
 
-Four of the five test files need `samsungtvws` and skip themselves without it, so check that nothing was skipped.
+Six of the seven test files need `samsungtvws` and skip themselves without it, so check that nothing was skipped.
 
 ## What is covered
 
@@ -22,6 +22,8 @@ Four of the five test files need `samsungtvws` and skip themselves without it, s
 | `test_artmode_settings.py` | Reading and saving settings, slideshow gaps and the older command, validation, mattes, thumbnails, `/api/now`, and leaving Art Mode as it was |
 | `test_delete_artworks.py` | One unrepeated request, reporting artworks the TV kept, bad input, no answer |
 | `test_show_artwork.py` | Spacing between display requests, and repeating a lost one |
+| `test_tokens.py` | One pairing prompt per TV when switching, upgrading, or changing address |
+| `test_upload.py` | An upload only sends the picture and removes its temporary file |
 
 ## The fake TV
 
@@ -48,12 +50,12 @@ Its answers follow what the library parses, not recordings from a real TV. A pas
 ## Not covered
 
 - The page: `app.js` has no automated tests.
-- The upload route: image decoding, the size limits and temporary files.
-- `/api/connect`, including the pairing answer and the token handling in `_connect()`.
+- The upload route: bad images and the size limits.
+- `/api/connect`, including the pairing answer.
 - `validate_ip()`.
 - The launchers.
 
-Uploads and `validate_ip()` would be the easiest gaps to close, since neither needs new fake TV behaviour beyond an `upload` answer.
+Bad uploads and `validate_ip()` would be the easiest gaps to close, since neither needs new fake TV behaviour.
 
 ## Checking on a real TV
 

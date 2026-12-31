@@ -60,7 +60,8 @@ The app runs on Flask's built-in server with `threaded=True`.
 | Path | Purpose |
 |---|---|
 | `~/.cache/frame-tv-art/` | Flask instance folder, mode 0700 |
-| `~/.cache/frame-tv-art/samsung_tv_token.txt` | TV pairing token, mode 0600 |
+| `~/.cache/frame-tv-art/samsung_tv_token_<address>.txt` | Pairing token for one TV, mode 0600 |
+| `~/.cache/frame-tv-art/samsung_tv_token.txt` | Token from older versions, read only |
 | `uploads/` | Temporary JPEGs, deleted after each upload |
 
 ## Tooling

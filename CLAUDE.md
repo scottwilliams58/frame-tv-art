@@ -24,17 +24,17 @@ python3 -m pytest tests/ -v
 
 ## TV connection — invariants
 
-Token persistence is **implemented and must stay that way** (`app.py`, `TOKEN_FILE` → instance path, `SamsungTVWS(host, port=8002, token_file=TOKEN_FILE)`). Without a `token_file` argument the library requests a new token on every connection and the TV prompts to pair every run.
+Token persistence is **implemented and must stay that way** (`app.py`, `_find_token(ip)` → one file per TV address in the instance path, passed as `token_file` with `port=8002`). Without a `token_file` argument the library requests a new token on every connection and the TV prompts to pair every run.
 
 - Port is **8002**, not 8001.
 - `token_file` must be an **absolute** path, in a directory writable by the app process.
-- Correct behaviour: TV prompts to pair exactly once, ever; the token file is written immediately and every later run connects silently.
+- Correct behaviour: each TV prompts to pair exactly once, ever; the token file is written immediately and every later run connects silently.
 
 If the TV starts prompting to pair more than once, that is a token-persistence regression — fix it before debugging anything else.
 
 **Verifying a connection/auth change** (the TV cannot be mocked or unit tested, so this is manual):
 
-1. Delete the token file. 2. Run the app. 3. Accept the pairing prompt on the TV once. 4. Confirm the token file exists and is non-empty. 5. Restart without touching it. 6. Confirm no second prompt and a successful connection. Steps 4 and 6 must both pass.
+1. Delete every `samsung_tv_token*.txt` in `~/.cache/frame-tv-art/` (a new address starts from any that remain). 2. Run the app. 3. Accept the pairing prompt on the TV once. 4. Confirm that TV's token file exists and is non-empty. 5. Restart without touching it. 6. Confirm no second prompt and a successful connection. Steps 4 and 6 must both pass.
 
 ## Gotchas
 

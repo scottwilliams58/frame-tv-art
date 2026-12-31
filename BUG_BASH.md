@@ -285,6 +285,8 @@ Checked against a simulated TV (`tests/fake_tv.py`), not a real one.
 - **32. First click after a pause failed.** When the TV closes an idle connection, `is_alive()` stays True and the next command fails with "Failed to parse response from TV", which wasn't retried. **Fix:** ping a connection that sat unused for 5 s and replace it if there's no answer. Nothing has been sent at that point, so this is safe for uploads and removals too, and they are still never re-sent.
 - **33. Picking a second artwork quickly failed.** On the real TV, a pick about 2 s after another got no reply within 25 s. **Fix:** leave 3 s between display requests (including the one after an upload), send only the latest pick, and repeat a request once if it gets no reply in 8 s.
 - **34. A setting saved just after turning Art Mode on could turn it off again.** Found while building the Gallery layout, which saves as you change things: the TV may still report "off" for a moment, so `_stay_out_of_art_mode()` would undo the user's own choice. **Fix:** skip that check for 10 s after the user asks for Art Mode or shows an artwork. The TV's real delay is not measured.
+- **35. The page said an upload was on the TV when showing it had failed.** `/api/upload` ignored a failed display request and still reported success. Found by reading the code, reproduced in the page with a fake TV. **Fix:** the route only uploads; the page then shows the picture through `showOnTV()`, which repeats a lost request and reports a failure.
+- **36. Switching between two TVs asked for permission every time.** All TVs shared one token file, so each TV's token replaced or deleted the other's. Reproduced with fake TVs; not seen on real ones. **Fix:** one token file per address. A new address starts from a saved token, so an existing pairing survives the upgrade and a change of address.
 
 **Still open:** The Figma Code Connect files need node IDs, but the file named in `figma.config.json` is empty.
 
@@ -328,3 +330,5 @@ Checked against a simulated TV (`tests/fake_tv.py`), not a real one.
 | 32 | app.py | 🟡 | First click after a pause failed | Fixed (checked on TV) |
 | 33 | app.py, app.js | 🟡 | Picking a second artwork quickly failed | Fixed — needs TV check |
 | 34 | app.py | 🟡 | Saving just after turning Art Mode on could turn it off | Fixed — needs TV check |
+| 35 | app.py, app.js | 🟡 | Page claimed an upload was showing when it wasn't | Fixed — needs TV check |
+| 36 | app.py | 🟡 | Switching between two TVs asked for permission again | Fixed — needs TV check |

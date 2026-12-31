@@ -32,7 +32,7 @@ frame-tv-art/
 └── CREDITS.md
 ```
 
-Not in git: `uploads/`, `samsung_tv_token.txt`, `venv/`, `env/`, `.env`, `__pycache__/`. The token now lives in `~/.cache/frame-tv-art/`; the ignore rule for it covers old copies in this folder.
+Not in git: `uploads/`, `samsung_tv_token*.txt`, `venv/`, `env/`, `.env`, `__pycache__/`. Tokens now live in `~/.cache/frame-tv-art/`; the ignore rule for it covers old copies in this folder.
 
 ## `app.py`, in order
 
@@ -43,6 +43,7 @@ Not in git: `uploads/`, `samsung_tv_token.txt`, `venv/`, `env/`, `.env`, `__pyca
 | Input validation helpers | `validate_ip`, `validate_matte_id`, `validate_content_id`, `validate_artmode_settings` |
 | Reading the TV's answers | `normalize_artmode_settings`, `normalize_slideshow`, `normalize_mattes`, `_slideshow_call`, `_read_slideshow`, `_write_slideshow`, `_show_artwork`, `_stay_out_of_art_mode`, `_err` |
 | Library bug fix | `_FixedSamsungTVArt` |
+| Pairing tokens | `_token_file`, `_find_token` |
 | Persistent TV connection manager | Timeouts, `_connection_answers`, `TVConnection`, `get_tv_conn` |
 | Routes | Below |
 | `__main__` | Environment variables and `app.run()` |
@@ -53,7 +54,7 @@ Not in git: `uploads/`, `samsung_tv_token.txt`, `venv/`, `env/`, `.env`, `__pyca
 |---|---|---|---|
 | GET | `/` | `index` | None |
 | POST | `/api/connect` | `connect` | `supported`, `get_artmode` |
-| POST | `/api/upload` | `upload` | `upload`, then optionally `select_image` |
+| POST | `/api/upload` | `upload` | `upload` |
 | GET | `/api/artworks` | `artworks` | `available` |
 | GET | `/api/now` | `now_showing` | `get_artmode`, `get_current` |
 | GET | `/api/artworks/thumbnails` | `artwork_thumbnails` | `get_thumbnail_list` (first 12 IDs) |

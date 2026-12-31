@@ -683,7 +683,7 @@ async function uploadQueue() {
   const items = [...queue];
   items.forEach(i => { i.status = 'waiting'; i.error = ''; });
   const show = isChecked($('showAfter'));
-  let sent = 0, lastId = null, shown = false;
+  let sent = 0, lastId = null;
 
   for (const [i, item] of items.entries()) {
     if (stopRequested) break;
@@ -699,15 +699,11 @@ async function uploadQueue() {
       Object.assign(item, { status: 'failed', error: "This picture couldn't be prepared" });
       continue;
     }
-    const isLast = i === items.length - 1;
     try {
-      const data = await tvPost('/api/upload', {
-        image, matte: item.matte ?? matteForAll, show: show && isLast,
-      }, UPLOAD_TIMEOUT_MS);
+      const data = await tvPost('/api/upload', { image, matte: item.matte ?? matteForAll }, UPLOAD_TIMEOUT_MS);
       if (!data.success) throw new Error();
       sent++;
       lastId = data.content_id || lastId;
-      shown = show && isLast && !!data.content_id;
       dropFromQueue(item);
     } catch {
       // A transfer that ran out of time may still have arrived.
@@ -716,15 +712,13 @@ async function uploadQueue() {
   }
 
   uploading = false;
-  if (shown) nowId = lastId;
   if (sent) {
     showToast(`Added ${plural(sent, 'artwork')} to your TV.`);
     loadArtworks();
   }
   if (queue.length) renderAdd(); else go('gallery');
-  if (shown) setArtModeState(true);
-  // The last picture failed or was skipped, so show the last one that arrived.
-  else if (show && lastId) showOnTV(lastId);
+  // The last one that arrived, which may not be the last one picked.
+  if (show && lastId) showOnTV(lastId);
 }
 
 /* ════════════════════════════════════════

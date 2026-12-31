@@ -44,7 +44,7 @@ except Exception as e:
 ### Talking to the TV
 
 - Always go through `get_tv_conn(ip).execute()`. Never open a second art connection: it can bring back the pairing prompt.
-- Always pass `port=8002` and `token_file=TOKEN_FILE`.
+- Always pass `port=8002` and the TV's own token file, from `_find_token(ip)`.
 - Pass `retry=False` for anything that must not happen twice, such as uploads and removals.
 - Check what the TV did rather than trusting its reply, as `delete_artworks()` does.
 - Send only what the user changed. Sending every setting once overwrote the TV's own values.
@@ -87,5 +87,5 @@ Say what happened and what to do next, in plain words: "The TV didn't confirm th
 
 - Validate every value from a request before it reaches the TV or the disk.
 - IDs match `^[A-Za-z0-9_\-]+$`; addresses must be IP addresses.
-- Keep the token in the 0700 instance folder at mode 0600.
+- Keep tokens in the 0700 instance folder at mode 0600.
 - Keep the server on `127.0.0.1` by default, with debug off.

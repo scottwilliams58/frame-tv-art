@@ -18,7 +18,9 @@ The app uses `SamsungTVArt` directly, not `SamsungTVWS.art()`, so two connection
 
 ### Pairing and the token
 
-`TOKEN_FILE` is `~/.cache/frame-tv-art/samsung_tv_token.txt`, an absolute path. The TV should ask to pair once, ever. If it asks again, treat that as a token bug and fix it first (see `CLAUDE.md`).
+Each TV has its own file, `~/.cache/frame-tv-art/samsung_tv_token_<address>.txt`, always an absolute path. A TV should ask to pair once, ever. If it asks again, treat that as a token bug and fix it first (see `CLAUDE.md`).
+
+An address with no file yet starts with a copy of a saved token, in case it is a known TV whose address changed. The file older versions shared, `samsung_tv_token.txt` (`TOKEN_FILE`), is copied first if it exists, otherwise the one saved last. It is never changed.
 
 When opening a connection:
 
@@ -26,7 +28,7 @@ When opening a connection:
 |---|---|
 | Accepted | The library saves the token; the app sets it to mode 0600 |
 | Unauthorized, with a token | Saves that token, so the next attempt can match the pairing the user accepts |
-| Unauthorized, no token | Deletes the stored token, so the next attempt asks to pair again |
+| Unauthorized, no token | Empties that TV's file, so the next attempt asks to pair again |
 
 Neither unauthorized case is retried automatically. `/api/connect` returns 401 with `pairing: true` and the page asks the user to choose Allow and connect again.
 
@@ -52,7 +54,7 @@ All paths are relative, and all bodies are JSON. `ip` is required everywhere: in
 | Endpoint | Other fields | Returns, besides `success` |
 |---|---|---|
 | POST `/api/connect` | | `art_supported`, `artmode` |
-| POST `/api/upload` | `image` (base64 or data URL), `matte`, `show` | `content_id` |
+| POST `/api/upload` | `image` (base64 or data URL), `matte` | `content_id` |
 | GET `/api/artworks` | | `artworks` |
 | GET `/api/now` | | `artmode`, `content_id` (may be null) |
 | GET `/api/artworks/thumbnails` | `ids`, comma-separated, first 12 used | `thumbnails`: ID to data URL |

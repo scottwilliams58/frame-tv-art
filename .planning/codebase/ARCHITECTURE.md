@@ -49,7 +49,7 @@ There is no separate single/bulk mode: one picture and many pictures use the sam
 2. Untouched pictures are cropped from the middle. The adjust view uses Cropper.js and stores the result on the queue item.
 3. `uploadQueue()` sends one picture at a time to `/api/upload` as a base64 JPEG. Output is always 3840×2160, except that cropped shapes other than 16:9 keep their shape within that size.
 4. Flask decodes it with Pillow, writes a uniquely named JPEG to `uploads/`, sends it to the TV and always deletes the file.
-5. Only the last picture asks to be shown. If it fails, the page shows the last one that arrived.
+5. Once all are sent, the page shows the last one that arrived through `showOnTV()`, which reports a failure.
 6. Uploads are never retried automatically, because a timed-out upload may already be on the TV. Failed pictures stay in the queue.
 
 ### Gallery

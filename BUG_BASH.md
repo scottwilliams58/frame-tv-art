@@ -284,6 +284,7 @@ Checked against a simulated TV (`tests/fake_tv.py`), not a real one.
 - **31. Saving settings turned Art Mode on.** The app sends no Art Mode command on save, so the TV switches itself; which setting causes it is not yet known. **Fix:** `_stay_out_of_art_mode()` turns it back off if it was off before the save, and logs what was saved. Art Mode may still flash up briefly.
 - **32. First click after a pause failed.** When the TV closes an idle connection, `is_alive()` stays True and the next command fails with "Failed to parse response from TV", which wasn't retried. **Fix:** ping a connection that sat unused for 5 s and replace it if there's no answer. Nothing has been sent at that point, so this is safe for uploads and removals too, and they are still never re-sent.
 - **33. Picking a second artwork quickly failed.** On the real TV, a pick about 2 s after another got no reply within 25 s. **Fix:** leave 3 s between display requests (including the one after an upload), send only the latest pick, and repeat a request once if it gets no reply in 8 s.
+- **34. A setting saved just after turning Art Mode on could turn it off again.** Found while building the Gallery layout, which saves as you change things: the TV may still report "off" for a moment, so `_stay_out_of_art_mode()` would undo the user's own choice. **Fix:** skip that check for 10 s after the user asks for Art Mode or shows an artwork. The TV's real delay is not measured.
 
 **Still open:** The Figma Code Connect files need node IDs, but the file named in `figma.config.json` is empty.
 
@@ -326,3 +327,4 @@ Checked against a simulated TV (`tests/fake_tv.py`), not a real one.
 | 31 | app.py | 🟡 | Saving settings turned Art Mode on | Fixed — needs TV check |
 | 32 | app.py | 🟡 | First click after a pause failed | Fixed (checked on TV) |
 | 33 | app.py, app.js | 🟡 | Picking a second artwork quickly failed | Fixed — needs TV check |
+| 34 | app.py | 🟡 | Saving just after turning Art Mode on could turn it off | Fixed — needs TV check |

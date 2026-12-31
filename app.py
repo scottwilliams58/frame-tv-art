@@ -266,6 +266,8 @@ _SHOW_GAP = 3
 # enough to repeat it within the page's time limit.
 _SHOW_TIMEOUT = 8
 _last_shown: dict = {}   # TV address -> time.monotonic() of its last display request
+# TV address -> time.monotonic() when the user last asked for Art Mode
+_asked_for_art: dict = {}
 
 
 def _show_artwork(art, content_id):
@@ -273,6 +275,7 @@ def _show_artwork(art, content_id):
     wait = _last_shown.get(art.host, float('-inf')) + _SHOW_GAP - time.monotonic()
     if wait > 0:
         time.sleep(wait)
+    _asked_for_art[art.host] = time.monotonic()
     try:
         art.select_image(content_id, show=True)
     finally:
@@ -281,6 +284,8 @@ def _show_artwork(art, content_id):
 
 # How long to watch for the TV switching itself into Art Mode after a save.
 _ARTMODE_WATCH = 2
+# The TV may still report "off" for a moment after being asked to turn Art Mode on.
+_ARTMODE_SETTLE = 10
 
 
 @contextlib.contextmanager
@@ -288,9 +293,11 @@ def _stay_out_of_art_mode(art, changes):
     """Undo it if changing settings makes the TV turn Art Mode on by itself.
 
     We never send an Art Mode command when saving, so a switch from off to on
-    during a save is the TV's own doing.
+    during a save is the TV's own doing, unless the user asked for it just before.
     """
-    was_off = art.get_artmode() == 'off'
+    just_asked = (time.monotonic() - _asked_for_art.get(art.host, float('-inf'))
+                  < _ARTMODE_SETTLE)
+    was_off = not just_asked and art.get_artmode() == 'off'
     try:
         yield
     finally:
@@ -360,6 +367,7 @@ _CONNECT_TIMEOUT = 90
 # Reduced socket timeout for normal API commands after the connection is
 # established.  Bug #5 fix: previously all ops used the full 90 s timeout.
 _OP_TIMEOUT = 20
+_NOW_TIMEOUT = 6
 # The TV drops idle connections. Before reusing one that sat unused this long,
 # ping it and replace it unless the TV answers in time.
 _IDLE_CHECK_AFTER = 5
@@ -681,6 +689,35 @@ def artworks():
         return jsonify(_err('Could not fetch artwork list', e)), 502
 
 
+@app.route('/api/now', methods=['GET'])
+def now_showing():
+    """Whether Art Mode is on, and which artwork the TV is set to."""
+    ip = request.args.get('ip', '').strip()
+    if not ip:
+        return jsonify(_err('IP address is required')), 400
+    if not validate_ip(ip):
+        return jsonify(_err('Invalid IP address')), 400
+
+    from samsungtvws.exceptions import ResponseError
+
+    def read(a):
+        mode = a.get_artmode()
+        try:
+            current = a.get_current() or {}
+        except ResponseError as e:
+            logger.warning('TV did not report its current artwork: %s', e)
+            current = {}
+        return mode, current.get('content_id')
+
+    try:
+        # The page works without this, so don't hold up other calls for long.
+        mode, content_id = get_tv_conn(ip).execute(
+            ip, read, timeout=_NOW_TIMEOUT, retry=False)
+        return jsonify({'success': True, 'artmode': mode, 'content_id': content_id})
+    except Exception as e:
+        return jsonify(_err('Could not read what the TV is showing', e)), 502
+
+
 @app.route('/api/artworks/thumbnails', methods=['GET'])
 def artwork_thumbnails():
     ip      = request.args.get('ip',  '').strip()
@@ -779,7 +816,14 @@ def artmode():
     if mode not in _VALID_ARTMODE_MODES:
         return jsonify(_err('mode must be "on" or "off"')), 400
     try:
-        get_tv_conn(ip).execute(ip, lambda a: a.set_artmode(mode))
+        def do_set(a):
+            if mode == 'on':
+                _asked_for_art[a.host] = time.monotonic()
+            else:
+                _asked_for_art.pop(a.host, None)
+            a.set_artmode(mode)
+
+        get_tv_conn(ip).execute(ip, do_set)
         return jsonify({'success': True})
     except Exception as e:
         return jsonify(_err('Could not change Art Mode', e)), 502

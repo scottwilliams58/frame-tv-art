@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Frame TV Art Uploader</title>
+  <title>Frame TV Art</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.css"
         integrity="sha384-AMJcAgMUmNt1Zo4ranquGLeT5m7yOrVbtNsNk0oZohvxqKk6RRzXHqlEaS9gFXR7"
@@ -12,397 +12,238 @@
 </head>
 <body>
 
-<div id="toast" class="toast" aria-live="polite"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="dropHint" class="drop-hint" hidden>Drop to add to your art</div>
+<input type="file" id="fileInput" accept="image/*,.heic,.heif" multiple hidden />
 
-<div class="app">
-
-  <!-- ── Header ── -->
-  <header class="header">
-    <div class="header-inner">
-      <div class="logo">
-        <i data-lucide="tv-2" class="logo-icon"></i>
-        <span>Frame TV Art Uploader</span>
-      </div>
-      <div class="header-badge">Samsung Frame</div>
-    </div>
+<!-- ── Connect ── -->
+<div class="view" id="viewConnect">
+  <header class="bar">
+    <span class="brand"><i data-lucide="tv"></i>Frame TV Art</span>
+    <button type="button" class="btn btn-quiet" id="cancelConnect" hidden>Back to your art</button>
   </header>
-
-  <!-- ── Main ── -->
-  <main class="main">
-
-    <!-- LEFT: image + cropper -->
-    <section class="panel panel--left">
-      <div class="section-header">
-        <span class="section-label">Image &amp; Crop</span>
-        <label class="bulk-toggle-label">
-          <span class="bulk-toggle-text">Bulk mode</span>
-          <button role="switch" aria-checked="false" class="switch" id="bulkModeSwitch" aria-label="Toggle bulk upload mode"></button>
-        </label>
+  <main class="connect">
+    <div class="connect-form">
+      <h1 class="big">Connect to your Frame TV</h1>
+      <p class="lead">You only do this once. Next time the app opens straight to your art.</p>
+      <form id="connectForm">
+        <label for="tvIp">TV address</label>
+        <div class="input-row">
+          <input class="input" id="tvIp" type="text" inputmode="decimal" placeholder="192.168.1.100" spellcheck="false" autocomplete="off" />
+          <button class="btn btn-primary btn-big" id="connectBtn">Connect</button>
+        </div>
+        <p class="connect-status" id="connectStatus" role="status" hidden></p>
+      </form>
+      <div class="connect-help">
+        <h2>Where to find it</h2>
+        <p>On the TV, open Settings, General, Network, Network Status. The address looks like four numbers with dots between them.</p>
       </div>
-
-      <!-- Upload zone -->
-      <div class="upload-zone" id="uploadZone">
-        <div class="upload-placeholder" id="uploadPlaceholder">
-          <i data-lucide="image-plus" class="upload-icon-lucide"></i>
-          <p class="upload-title">Drop an image here</p>
-          <p class="upload-sub">or <button class="link-btn" id="browseBtn">browse files</button></p>
-          <p class="upload-hint">JPEG · PNG · WEBP · HEIC</p>
-          <p class="upload-hint bulk-hint" id="bulkHint">Multiple files accepted in bulk mode</p>
+    </div>
+    <div class="connect-tv">
+      <div class="tv-frame"><div class="tv-screen">
+        <div class="tv-prompt" aria-hidden="true">
+          <span>Allow this device to connect?</span>
+          <span class="tv-prompt-buttons"><b>Allow</b><b>Deny</b></span>
         </div>
-
-        <div class="crop-wrapper" id="cropWrapper">
-          <img id="cropImage" alt="Image to crop" />
-        </div>
-
-      </div>
-
-      <input type="file" id="fileInput" accept="image/*" />
-      <input type="file" id="fileInputBulk" accept="image/*" multiple />
-
-      <!-- Single mode: crop controls -->
-      <div class="crop-controls" id="cropControls">
-        <div class="control-row">
-          <span class="control-label">Ratio</span>
-          <div class="btn-group" id="ratioGroup">
-            <button class="btn-ratio active" data-ratio="1.7778" data-tooltip="Landscape 16:9">16:9</button>
-            <button class="btn-ratio" data-ratio="0.5625" data-tooltip="Portrait 9:16">9:16</button>
-            <button class="btn-ratio" data-ratio="1.3333" data-tooltip="Standard 4:3">4:3</button>
-            <button class="btn-ratio" data-ratio="1" data-tooltip="Square 1:1">1:1</button>
-            <button class="btn-ratio" data-ratio="NaN" data-tooltip="Freeform — drag any shape">Free</button>
-          </div>
-        </div>
-        <div class="control-row">
-          <span class="control-label">Tools</span>
-          <div class="btn-group">
-            <button class="btn-tool" id="rotateLeft" data-tooltip="Rotate 90° left"><i data-lucide="rotate-ccw"></i></button>
-            <button class="btn-tool" id="rotateRight" data-tooltip="Rotate 90° right"><i data-lucide="rotate-cw"></i></button>
-            <button class="btn-tool" id="flipH" data-tooltip="Flip horizontal"><i data-lucide="flip-horizontal-2"></i></button>
-            <button class="btn-tool" id="flipV" data-tooltip="Flip vertical"><i data-lucide="flip-vertical-2"></i></button>
-            <button class="btn-tool" id="resetCrop" data-tooltip="Reset rotation, flip &amp; crop"><i data-lucide="undo-2"></i></button>
-            <button class="btn-tool" id="changeImage" data-tooltip="Load a different image"><i data-lucide="folder-open"></i></button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Bulk mode: queue -->
-      <div class="bulk-queue" id="bulkQueue">
-        <div class="bulk-queue-header">
-          <span class="bulk-queue-count" id="bulkCount">0 images</span>
-          <div class="btn-group">
-            <button class="btn-tool" id="addMoreBtn" data-tooltip="Add more images"><i data-lucide="plus"></i></button>
-            <button class="btn-tool" id="clearQueueBtn" data-tooltip="Clear all"><i data-lucide="trash-2"></i></button>
-          </div>
-        </div>
-        <div class="bulk-items" id="bulkItems"></div>
-      </div>
-    </section>
-
-    <!-- RIGHT: connection + tabs -->
-    <section class="panel panel--right">
-
-      <!-- TV Connection (always visible) -->
-      <div class="card" id="cardConnect">
-        <div class="card-header">
-          <i data-lucide="monitor"></i>
-          TV Connection
-        </div>
-        <div class="card-body">
-          <label class="field-label" for="tvIp">TV IP Address</label>
-          <div class="input-row">
-            <input class="input" id="tvIp" type="text" value="192.168.1." placeholder="192.168.1.100" spellcheck="false" autocomplete="off" />
-            <button class="btn-primary" id="connectBtn">Connect</button>
-          </div>
-          <p class="field-hint">Settings → General → Network → Network Status</p>
-          <div class="status-chip" id="statusChip">
-            <span class="status-dot" id="statusDot"></span>
-            <span id="statusText"></span>
-          </div>
-          <div class="alert alert--info alert--spaced" id="pairingAlert">
-            <strong>First-time pairing:</strong> Accept the connection request that appears on your TV screen.
-          </div>
-        </div>
-      </div>
-
-      <!-- Tab bar -->
-      <!-- Bug #15 fix: aria-label on tablist, aria-selected on each tab trigger -->
-      <div class="tabs" role="tablist" id="mainTabs" aria-label="Main navigation">
-        <button role="tab" class="tab-trigger active" data-tab="upload" aria-selected="true">
-          <i data-lucide="upload"></i> Upload
-        </button>
-        <button role="tab" class="tab-trigger" data-tab="artmode" aria-selected="false">
-          <i data-lucide="frame"></i> Art Mode
-        </button>
-      </div>
-
-      <!-- ── Upload Tab ── -->
-      <div class="tab-content" id="panel-upload">
-
-        <div class="card" id="cardUpload">
-          <div class="card-header">
-            <i data-lucide="send"></i>
-            <span id="uploadCardTitle">Send to TV</span>
-          </div>
-          <div class="card-body">
-            <label class="field-label">Matte Style</label>
-            <select class="select" id="matteSelect">
-              <option value="none">None (full bleed)</option>
-            </select>
-
-            <label class="field-label field-label--spaced">Resolution</label>
-            <select class="select" id="resolutionSelect">
-              <option value="3840,2160">4K — 3840 × 2160 (recommended)</option>
-              <option value="1920,1080">FHD — 1920 × 1080</option>
-            </select>
-
-            <div class="checkbox-row">
-              <input type="checkbox" id="showAfter" checked />
-              <label for="showAfter">Display on TV immediately after upload</label>
-            </div>
-
-            <!-- Single mode button -->
-            <button class="btn-send" id="uploadBtn">
-              <i data-lucide="upload"></i>
-              Send to Frame TV
-            </button>
-
-            <!-- Bulk mode button -->
-            <button class="btn-send" id="uploadBulkBtn">
-              <i data-lucide="layers"></i>
-              <span id="uploadBulkLabel">Upload All to Frame TV</span>
-            </button>
-
-            <!-- Progress -->
-            <div class="progress-wrap" id="progressWrap">
-              <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
-              <span class="progress-label" id="progressLabel">Preparing image…</span>
-            </div>
-
-            <!-- Result -->
-            <div class="result-msg success" id="resultSuccess">
-              <i data-lucide="check-circle"></i>
-              <span id="resultSuccessText"></span>
-            </div>
-            <div class="result-msg error" id="resultError">
-              <i data-lucide="alert-circle"></i>
-              <span id="resultErrorText"></span>
-            </div>
-          </div>
-        </div>
-
-        <!-- My Artworks -->
-        <div class="card" id="cardArtworks">
-          <div class="card-header">
-            <i data-lucide="layout-grid"></i>
-            My Artworks on TV
-            <button class="btn-secondary btn-sm" id="selectArtworks">Select</button>
-            <button class="btn-icon" id="refreshArtworks" data-tooltip="Refresh list">
-              <i data-lucide="refresh-cw"></i>
-            </button>
-          </div>
-          <div class="card-body">
-            <div class="artworks-bar" id="artworksBar" hidden>
-              <span id="artworksCount" aria-live="polite"></span>
-              <button class="btn-secondary btn-sm" id="cancelSelect">Cancel</button>
-              <button class="btn-danger btn-sm" id="removeArtworks" disabled>Remove from TV</button>
-            </div>
-            <div class="result-msg error" id="artworksError" role="alert" hidden></div>
-            <div class="artworks-grid" id="artworksGrid">
-              <span class="muted">Loading…</span>
-            </div>
-          </div>
-        </div>
-
-      </div><!-- /panel-upload -->
-
-      <!-- ── Art Mode Tab ── -->
-      <div class="tab-content" id="panel-artmode">
-
-        <!-- Not connected notice -->
-        <div class="card" id="amNotConnected">
-          <div class="card-body card-body--empty">
-            <i data-lucide="wifi-off" class="empty-icon"></i>
-            <p class="muted">Connect to your TV to manage Art Mode settings.</p>
-          </div>
-        </div>
-
-        <!-- Display settings -->
-        <div class="card" id="amDisplay">
-          <div class="card-header">
-            <i data-lucide="tv-2"></i>
-            Display
-          </div>
-          <div class="card-body">
-
-            <!-- Art Mode on/off -->
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-name">Art Mode</span>
-                <span class="setting-desc">Show artwork when TV is idle</span>
-              </div>
-              <div class="setting-ctrl">
-                <div class="btn-group">
-                  <button class="btn-secondary btn-sm" id="artModeOn2">On</button>
-                  <button class="btn-secondary btn-sm" id="artModeOff2">Off</button>
-                </div>
-                <span class="artmode-badge" id="artModeBadge">—</span>
-              </div>
-            </div>
-
-            <div class="setting-divider"></div>
-
-            <!-- Shuffle -->
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-name"><i data-lucide="shuffle" class="setting-icon"></i> Shuffle</span>
-                <span class="setting-desc">Randomize artwork order</span>
-              </div>
-              <button role="switch" aria-checked="false" class="switch" id="shuffleSwitch" aria-label="Toggle shuffle"></button>
-            </div>
-
-            <div class="setting-divider"></div>
-
-            <!-- Display time -->
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-name"><i data-lucide="clock" class="setting-icon"></i> Display time</span>
-                <span class="setting-desc">How long each artwork is shown</span>
-              </div>
-              <select class="select select--sm" id="displayTimer">
-                <option value="off">Don't rotate</option>
-                <option value="1">1 min</option>
-                <option value="3" selected>3 min</option>
-                <option value="5">5 min</option>
-                <option value="10">10 min</option>
-                <option value="15">15 min</option>
-                <option value="30">30 min</option>
-                <option value="60">1 hr</option>
-                <option value="180">3 hrs</option>
-                <option value="720">12 hrs</option>
-                <option value="1440">Daily</option>
-              </select>
-            </div>
-
-          </div>
-        </div>
-
-        <!-- Appearance -->
-        <div class="card" id="amAppearance">
-          <div class="card-header">
-            <i data-lucide="palette"></i>
-            Appearance
-          </div>
-          <div class="card-body">
-
-            <!-- Brightness -->
-            <div class="setting-col">
-              <div class="setting-row setting-row--tight">
-                <span class="setting-name"><i data-lucide="sun" class="setting-icon"></i> Brightness</span>
-                <span class="slider-val" id="brightnessVal">5</span>
-              </div>
-              <input type="range" class="slider" id="brightnessSlider" min="0" max="10" value="5" aria-label="Brightness" />
-            </div>
-
-            <div class="setting-divider"></div>
-
-            <!-- Color temperature -->
-            <div class="setting-col">
-              <div class="setting-row setting-row--tight">
-                <span class="setting-name"><i data-lucide="thermometer" class="setting-icon"></i> Color Temperature</span>
-                <span class="slider-val" id="colorTempVal">0</span>
-              </div>
-              <input type="range" class="slider" id="colorTempSlider" min="-5" max="5" value="0" aria-label="Color temperature" />
-            </div>
-
-            <div class="setting-divider"></div>
-
-            <!-- Auto brightness sensor -->
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-name"><i data-lucide="zap" class="setting-icon"></i> Auto Brightness</span>
-                <span class="setting-desc">Adjust brightness based on room light</span>
-              </div>
-              <button role="switch" aria-checked="false" class="switch" id="brightnessSensorSwitch" aria-label="Toggle auto brightness sensor"></button>
-            </div>
-
-          </div>
-        </div>
-
-        <!-- Motion detection -->
-        <div class="card" id="amMotion">
-          <div class="card-header">
-            <i data-lucide="activity"></i>
-            Motion
-          </div>
-          <div class="card-body">
-
-            <!-- Motion timer -->
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-name"><i data-lucide="eye-off" class="setting-icon"></i> Motion Timer</span>
-                <span class="setting-desc">Turn off art when no motion is detected</span>
-              </div>
-              <select class="select select--sm" id="motionTimer">
-                <option value="off">Off</option>
-                <option value="5">5 min</option>
-                <option value="15">15 min</option>
-                <option value="30">30 min</option>
-                <option value="60">1 hr</option>
-                <option value="120">2 hrs</option>
-                <option value="240">4 hrs</option>
-              </select>
-            </div>
-
-            <div class="setting-divider"></div>
-
-            <!-- Motion sensitivity -->
-            <div class="setting-row">
-              <div class="setting-info">
-                <span class="setting-name"><i data-lucide="sliders" class="setting-icon"></i> Sensitivity</span>
-                <span class="setting-desc">How easily motion wakes the display</span>
-              </div>
-              <div class="btn-group" id="motionSensGroup">
-                <button class="btn-ratio active" data-sens="1" data-tooltip="Low sensitivity">Low</button>
-                <button class="btn-ratio" data-sens="2" data-tooltip="Medium sensitivity">Med</button>
-                <button class="btn-ratio" data-sens="3" data-tooltip="High sensitivity">High</button>
-              </div>
-            </div>
-
-          </div>
-        </div>
-
-        <!-- Fetch / Save actions -->
-        <div class="card" id="amActions">
-          <div class="card-body card-body--row">
-            <button class="btn-secondary btn--fill" id="fetchSettings">
-              <i data-lucide="download"></i> Fetch from TV
-            </button>
-            <button class="btn-primary btn--fill" id="saveSettings">
-              <i data-lucide="save"></i> Save to TV
-            </button>
-          </div>
-          <div class="card-body card-body--flush-top">
-            <div class="result-msg success" id="amSuccess">
-              <i data-lucide="check-circle"></i><span id="amSuccessText"></span>
-            </div>
-            <div class="result-msg error" id="amError">
-              <i data-lucide="alert-circle"></i><span id="amErrorText"></span>
-            </div>
-          </div>
-        </div>
-
-      </div><!-- /panel-artmode -->
-
-    </section>
+      </div></div>
+      <p class="lead">The first time, your TV asks for permission. Choose <strong>Allow</strong> with the TV remote.</p>
+    </div>
   </main>
 </div>
 
+<!-- ── Gallery ── -->
+<div class="view" id="viewGallery" hidden>
+  <header class="bar" id="galleryBar">
+    <span class="brand"><i data-lucide="tv"></i>Frame TV Art</span>
+    <div class="bar-end">
+      <span class="tv-status">TV connected</span>
+      <span class="switch-label">Art Mode <button type="button" role="switch" aria-checked="false" class="switch art-switch" id="artModeSwitch" aria-label="Art Mode"></button></span>
+      <button type="button" class="btn" id="openSettings"><i data-lucide="sliders-horizontal"></i>TV settings</button>
+      <button type="button" class="btn btn-primary" id="addArt"><i data-lucide="plus"></i>Add art</button>
+    </div>
+  </header>
+  <header class="bar bar--select" id="selectBar" hidden>
+    <span class="select-count" id="selectCount" aria-live="polite"></span>
+    <div class="bar-end">
+      <button type="button" class="btn" id="cancelSelect">Cancel</button>
+      <button type="button" class="btn btn-danger" id="removeArtworks" disabled><i data-lucide="trash-2"></i>Remove from TV</button>
+    </div>
+  </header>
+  <main class="page">
+    <div class="page-head">
+      <h1 id="galleryTitle">Your art</h1>
+      <p id="selectHelp" hidden></p>
+      <div class="page-tools" id="galleryTools">
+        <button type="button" class="btn btn-primary" id="resumeAdd" hidden></button>
+        <div class="pills" id="filters" role="group" aria-label="Show" hidden></div>
+        <button type="button" class="btn btn-icon" id="refreshArtworks" aria-label="Refresh" title="Refresh"><i data-lucide="refresh-cw"></i></button>
+        <button type="button" class="btn" id="selectArtworks">Select</button>
+      </div>
+    </div>
+    <p class="notice notice--error" id="artworksError" role="alert" hidden></p>
+    <div class="grid" id="artworksGrid"></div>
+    <p class="page-foot" id="galleryHint">Click any artwork to show it on the TV. Drop pictures anywhere on this page to add them.</p>
+  </main>
+</div>
+
+<!-- ── Add art ── -->
+<div class="view" id="viewAdd" hidden>
+  <header class="bar">
+    <button type="button" class="btn btn-quiet" id="leaveAdd"><i data-lucide="chevron-left"></i>Your art</button>
+    <span class="tv-status">TV connected</span>
+  </header>
+  <main class="page split">
+    <section class="split-main">
+      <div class="page-head">
+        <div>
+          <h1 id="addTitle"></h1>
+          <p id="addNote"></p>
+        </div>
+        <button type="button" class="btn" id="addMore"><i data-lucide="plus"></i>Add more</button>
+      </div>
+      <div class="queue" id="queueGrid"></div>
+    </section>
+    <aside class="panel">
+      <h2 id="matteAllTitle">Matte</h2>
+      <div class="matte-preview" id="mattePreview"><img alt="Matte preview" id="mattePreviewImg" /></div>
+      <div class="matte-picker" id="matteAll"></div>
+      <div class="setting setting--top">
+        <span id="showAfterLabel">Show it when done</span>
+        <button type="button" role="switch" aria-checked="true" class="switch" id="showAfter" aria-labelledby="showAfterLabel"></button>
+      </div>
+      <button type="button" class="btn btn-primary btn-big" id="sendBtn"></button>
+      <div class="progress" id="progress" hidden>
+        <strong id="progressLabel" role="status"></strong>
+        <div class="progress-bar"><div id="progressFill"></div></div>
+        <button type="button" class="btn" id="stopUpload">Stop after this one</button>
+      </div>
+      <p class="fine">Sent in 4K. Each picture takes up to 40 seconds.</p>
+    </aside>
+  </main>
+</div>
+
+<!-- ── Adjust one picture ── -->
+<div class="view" id="viewAdjust" hidden>
+  <header class="bar">
+    <button type="button" class="btn btn-quiet" id="leaveAdjust"><i data-lucide="chevron-left"></i>All pictures</button>
+    <span class="bar-note" id="adjustName"></span>
+  </header>
+  <main class="page split">
+    <section class="split-main">
+      <h1>Choose what shows on the TV</h1>
+      <div class="crop-area"><img id="cropImage" alt="Picture to crop" /></div>
+      <p class="page-foot">Drag the picture or the corners. Scroll to zoom.</p>
+    </section>
+    <aside class="panel panel--plain">
+      <h2>On the TV</h2>
+      <div class="tv-frame tv-frame--small"><div class="tv-screen tv-screen--matte" id="adjustPreview"></div></div>
+      <h2>Matte</h2>
+      <div class="matte-picker" id="matteOne"></div>
+      <h2>Shape</h2>
+      <div class="chips" id="ratioGroup" role="group" aria-label="Shape">
+        <button type="button" class="chip" data-ratio="16/9">Fill TV</button>
+        <button type="button" class="chip" data-ratio="4/3">4:3</button>
+        <button type="button" class="chip" data-ratio="1/1">1:1</button>
+        <button type="button" class="chip" data-ratio="9/16">9:16</button>
+        <button type="button" class="chip" data-ratio="free">Free</button>
+      </div>
+      <h2>Turn</h2>
+      <div class="chips">
+        <button type="button" class="btn btn-icon" id="rotateLeft" aria-label="Rotate left" title="Rotate left"><i data-lucide="rotate-ccw"></i></button>
+        <button type="button" class="btn btn-icon" id="rotateRight" aria-label="Rotate right" title="Rotate right"><i data-lucide="rotate-cw"></i></button>
+        <button type="button" class="btn btn-icon" id="flipH" aria-label="Flip left to right" title="Flip left to right"><i data-lucide="flip-horizontal-2"></i></button>
+        <button type="button" class="btn btn-icon" id="flipV" aria-label="Flip top to bottom" title="Flip top to bottom"><i data-lucide="flip-vertical-2"></i></button>
+        <button type="button" class="btn" id="resetCrop">Reset</button>
+      </div>
+      <button type="button" class="btn btn-primary btn-big" id="adjustNext"></button>
+    </aside>
+  </main>
+</div>
+
+<!-- ── TV settings ── -->
+<dialog class="drawer" id="settingsDrawer" aria-labelledby="settingsTitle">
+  <div class="drawer-head">
+    <h1 id="settingsTitle">TV settings</h1>
+    <button type="button" class="btn btn-icon btn-quiet" id="closeSettings" aria-label="Close"><i data-lucide="x"></i></button>
+  </div>
+  <div class="art-box" id="artBox">
+    <div class="setting"><strong id="artHead"></strong><button type="button" role="switch" aria-checked="false" class="switch art-switch" id="artModeSwitch2" aria-label="Art Mode"></button></div>
+    <p id="artNote"></p>
+  </div>
+  <section>
+    <h2>Picture</h2>
+    <div class="slider-row">
+      <label for="brightness">Brightness</label><output id="brightnessVal" for="brightness"></output>
+      <input type="range" id="brightness" min="0" max="10" value="5" />
+      <span>Darker</span><span>Brighter</span>
+    </div>
+    <div class="slider-row">
+      <label for="colorTemp">Color</label><output id="colorTempVal" for="colorTemp"></output>
+      <input type="range" id="colorTemp" min="-5" max="5" value="0" />
+      <span>Cooler</span><span>Warmer</span>
+    </div>
+    <div class="setting"><span>Adjust to room light</span><button type="button" role="switch" aria-checked="false" class="switch" id="brightnessSensor" aria-label="Adjust to room light"></button></div>
+  </section>
+  <section>
+    <h2>Slideshow</h2>
+    <div class="setting">
+      <label for="displayTimer">Change artwork every</label>
+      <select class="select" id="displayTimer">
+              <option value="off">Don't rotate</option>
+              <option value="1">1 min</option>
+              <option value="3">3 min</option>
+              <option value="5">5 min</option>
+              <option value="10">10 min</option>
+              <option value="15">15 min</option>
+              <option value="30">30 min</option>
+              <option value="60">1 hr</option>
+              <option value="180">3 hrs</option>
+              <option value="720">12 hrs</option>
+              <option value="1440">Daily</option>
+      </select>
+    </div>
+    <div class="setting"><span>Shuffle the order</span><button type="button" role="switch" aria-checked="false" class="switch" id="shuffle" aria-label="Shuffle the order"></button></div>
+  </section>
+  <section>
+    <h2>When the room is empty</h2>
+    <div class="setting">
+      <label for="motionTimer">Turn art off after</label>
+      <select class="select" id="motionTimer">
+              <option value="off">Off</option>
+              <option value="5">5 min</option>
+              <option value="15">15 min</option>
+              <option value="30">30 min</option>
+              <option value="60">1 hr</option>
+              <option value="120">2 hrs</option>
+              <option value="240">4 hrs</option>
+      </select>
+    </div>
+    <div class="setting">
+      <label for="motionSens">Motion sensitivity</label>
+      <select class="select" id="motionSens">
+              <option value="1">Low</option>
+              <option value="2">Medium</option>
+              <option value="3">High</option>
+      </select>
+    </div>
+  </section>
+  <p class="notice notice--error" id="settingsError" role="alert" hidden></p>
+  <button type="button" class="btn btn-primary btn-big" id="applySettings" hidden></button>
+  <button type="button" class="btn btn-quiet" id="discardSettings" hidden>Undo these changes</button>
+  <div class="drawer-foot">
+    <span class="tv-status" id="drawerTv"></span>
+    <button type="button" class="btn btn-quiet" id="changeTv">Use a different TV</button>
+  </div>
+</dialog>
+
+<!-- ── Confirm removal ── -->
 <dialog class="confirm" id="removeDialog" aria-labelledby="removeTitle" aria-describedby="removeText">
   <h2 id="removeTitle"></h2>
   <div class="confirm-thumbs" id="removeThumbs"></div>
   <p id="removeText">This deletes from the TV itself and can't be undone.</p>
   <div class="confirm-actions">
-    <button class="btn-secondary" id="removeCancel" autofocus>Cancel</button>
-    <button class="btn-danger" id="removeConfirm">Remove</button>
+    <button type="button" class="btn" id="removeCancel" autofocus>Keep</button>
+    <button type="button" class="btn btn-danger" id="removeConfirm"></button>
   </div>
 </dialog>
 

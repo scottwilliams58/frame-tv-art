@@ -103,3 +103,13 @@ def test_thumbnails_are_keyed_by_content_id(tv, client):
     data = client.get(f'/api/artworks/thumbnails?ip={IP}&ids=MY_F0002,MY_F0003').get_json()
     assert set(data['thumbnails']) == {'MY_F0002', 'MY_F0003'}
     assert data['thumbnails']['MY_F0002'].startswith('data:image/jpeg;base64,')
+
+
+@pytest.mark.parametrize('switches_itself_on', [True, False])
+@pytest.mark.parametrize('mode', ['on', 'off'])
+def test_save_leaves_art_mode_as_it_was(tv, client, monkeypatch, mode, switches_itself_on):
+    monkeypatch.setattr(app_module, '_ARTMODE_WATCH', 0)
+    tv.artmode = mode
+    tv.switches_itself_on = switches_itself_on
+    assert save(client, brightness=4).status_code == 200
+    assert tv.artmode == mode

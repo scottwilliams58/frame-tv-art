@@ -14,6 +14,8 @@ class FakeTVArt(SamsungTVArt):
     def __init__(self, *args, legacy_slideshow=False, **kwargs):
         super().__init__(*args or ('192.168.50.7',), **kwargs)
         self.legacy_slideshow = legacy_slideshow
+        self.artmode = 'on'
+        self.switches_itself_on = False   # turn Art Mode on when a setting changes
         self.sent = []   # every set_* request, in order
         self.settings = {
             'brightness': '7', 'color_temperature': '-2', 'motion_timer': '30',
@@ -26,6 +28,13 @@ class FakeTVArt(SamsungTVArt):
             self.sent.append((request, params))
         if request.endswith('slideshow_status') and self.legacy_slideshow:
             raise ResponseError(f'`{request}` request failed with error number -1')
+        if request == 'get_artmode_status':
+            return {'value': self.artmode}
+        if request == 'set_artmode_status':
+            self.artmode = params['value']
+            return {}
+        if request.startswith('set_') and self.switches_itself_on:
+            self.artmode = 'on'
         if request == 'get_artmode_settings':
             items = [{'item': k, 'value': v} for k, v in self.settings.items()]
             return {'event': 'artmode_settings', 'data': json.dumps(items)}

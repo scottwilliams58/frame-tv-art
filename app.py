@@ -7,6 +7,7 @@ import ipaddress
 import logging
 import threading
 import concurrent.futures
+import contextlib
 import tempfile
 from io import BytesIO
 from flask import Flask, render_template, request, jsonify
@@ -256,6 +257,37 @@ def _write_slideshow(art, shuffle, display_timer):
     if category_id:
         kwargs['category_id'] = category_id
     _slideshow_call(art, 'set_slideshow_status', 'set_auto_rotation_status', **kwargs)
+
+
+# How long to watch for the TV switching itself into Art Mode after a save.
+_ARTMODE_WATCH = 2
+
+
+@contextlib.contextmanager
+def _stay_out_of_art_mode(art, changes):
+    """Undo it if changing settings makes the TV turn Art Mode on by itself.
+
+    We never send an Art Mode command when saving, so a switch from off to on
+    during a save is the TV's own doing.
+    """
+    was_off = art.get_artmode() == 'off'
+    try:
+        yield
+    finally:
+        if was_off:
+            try:
+                deadline = time.monotonic() + _ARTMODE_WATCH
+                while art.get_artmode() != 'on':
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.25)
+                else:
+                    logger.warning('TV turned Art Mode on after saving %s; turning it off',
+                                   ', '.join(changes))
+                    art.set_artmode('off')
+            except Exception as e:
+                # The settings themselves were handled; don't report them as failed.
+                logger.warning('Could not restore Art Mode off: %s', e)
 
 
 def _err(msg: str, exc=None) -> dict:
@@ -703,6 +735,8 @@ def set_artmode_settings():
     if errors:
         return jsonify(_err('; '.join(errors))), 400
 
+    changes = sorted(settings)
+
     # These are sent via dedicated TV commands, not set_artmode_settings().
     # API insight from NickWaterton/samsung-tv-ws-api — see CREDITS.md.
     motion_timer       = settings.pop('motion_timer', None)
@@ -732,7 +766,11 @@ def set_artmode_settings():
             if brightness_sensor is not None:
                 a.set_brightness_sensor_setting(brightness_sensor)
 
-        get_tv_conn(ip).execute(ip, do_set)
+        def save(a):
+            with _stay_out_of_art_mode(a, changes):
+                do_set(a)
+
+        get_tv_conn(ip).execute(ip, save)
         return jsonify({'success': True})
     except Exception as e:
         return jsonify(_err('Could not save Art Mode settings', e)), 502

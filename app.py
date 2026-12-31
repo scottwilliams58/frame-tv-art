@@ -8,6 +8,8 @@ import logging
 import threading
 import concurrent.futures
 import contextlib
+import glob
+import shutil
 import tempfile
 from io import BytesIO
 from flask import Flask, render_template, request, jsonify
@@ -42,6 +44,8 @@ UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
 
 # Bug #10 fix: store the token in the secure instance directory, not next to
 # app.py where it could end up in a world-readable location or a git repo.
+# Each TV has its own file next to this one, see _token_file(). This one is from
+# older versions, which shared it between all TVs; it is still read, never written.
 TOKEN_FILE = os.path.join(_instance_path, 'samsung_tv_token.txt')
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
@@ -356,6 +360,33 @@ class _FixedSamsungTVArt:
         return self._SSL_URL_NO_TOKEN.format(**params)
 
 
+# ── Pairing tokens ───────────────────────────────────────────────────────────
+
+def _token_file(ip: str) -> str:
+    """Where the token for the TV at this address is kept."""
+    base, ext = os.path.splitext(TOKEN_FILE)
+    return f"{base}_{re.sub(r'[^0-9A-Za-z.]', '_', ip)}{ext}"
+
+
+def _find_token(ip: str) -> str:
+    """Return the TV's token file, first filling it if this address is new.
+
+    A new address may be a known TV that the router moved, so try a saved
+    token rather than make that TV ask to pair again. If it is another TV, its
+    refusal empties only its own file, and an empty file is not filled again.
+    """
+    path = _token_file(ip)
+    if not os.path.exists(path):
+        base, ext = os.path.splitext(TOKEN_FILE)
+        known = [f for f in glob.glob(f'{glob.escape(base)}*{ext}') if os.path.getsize(f)]
+        if known:
+            # The older versions' file first: its TV may not have its own copy yet.
+            source = TOKEN_FILE if TOKEN_FILE in known else max(known, key=os.path.getmtime)
+            shutil.copyfile(source, path)
+            os.chmod(path, 0o600)
+    return path
+
+
 # ── Persistent TV connection manager ─────────────────────────────────────────
 #
 # Samsung Frame TVs show a pairing dialog every time a NEW WebSocket connection
@@ -476,11 +507,12 @@ class TVConnection:
         class _ArtTV(_FixedSamsungTVArt, SamsungTVArt):
             pass
         self._close_art()
+        token_file = _find_token(ip)
         logger.info('Opening TV connection to %s (timeout=%ds)', ip, _CONNECT_TIMEOUT)
         art = _ArtTV(
             host=ip,
             port=8002,
-            token_file=TOKEN_FILE,
+            token_file=token_file,
             name='FrameArtApp',
             timeout=_CONNECT_TIMEOUT,
         )
@@ -495,7 +527,7 @@ class TVConnection:
             #     Save it so the next connect attempt carries it and the TV
             #     can match it to the accepted pairing.
             #  B) TV sent UNAUTHORIZED with no token — our stored token is
-            #     stale/invalid.  Delete it so the next connect starts fresh
+            #     stale/invalid.  Empty the file so the next connect starts fresh
             #     and triggers a proper pairing dialog instead of looping
             #     forever on the stale token.
             try:
@@ -507,20 +539,17 @@ class TVConnection:
                         if isinstance(_resp, dict) else None
                     )
                     if _new_token:
-                        with open(TOKEN_FILE, "w") as _tf:
+                        with open(token_file, "w") as _tf:
                             _tf.write(_new_token)
-                        os.chmod(TOKEN_FILE, 0o600)
+                        os.chmod(token_file, 0o600)
                         logger.info(
                             "Pairing token saved — accept the TV dialog then click Connect again"
                         )
                     else:
                         # Stale / rejected token — clear it so the next attempt
                         # presents a fresh pairing dialog.
-                        try:
-                            os.remove(TOKEN_FILE)
-                            logger.info("Stale token cleared — pairing dialog will appear on TV")
-                        except FileNotFoundError:
-                            pass
+                        open(token_file, "w").close()
+                        logger.info("Stale token cleared — pairing dialog will appear on TV")
             except Exception:
                 pass  # non-critical; user can still retry
             raise
@@ -535,8 +564,8 @@ class TVConnection:
         except Exception:
             pass  # non-critical; 90 s is still safe if this fails
 
-        if os.path.exists(TOKEN_FILE):
-            os.chmod(TOKEN_FILE, 0o600)
+        if os.path.exists(token_file):
+            os.chmod(token_file, 0o600)
         self._art = art
         logger.info('TV connection established to %s', ip)
 
@@ -589,7 +618,7 @@ def connect():
         # supported() uses REST (HTTP) — no WebSocket, no pairing prompt.
         class _ArtTV(_FixedSamsungTVArt, SamsungTVArt):
             pass
-        art_check = _ArtTV(host=ip, port=8002, token_file=TOKEN_FILE,
+        art_check = _ArtTV(host=ip, port=8002, token_file=_token_file(ip),
                            name='FrameArtApp', timeout=10)
         supported = art_check.supported()
 
@@ -624,7 +653,6 @@ def upload():
     ip        = (data or {}).get('ip', '').strip()
     image_b64 = (data or {}).get('image', '')
     matte     = (data or {}).get('matte', 'none')
-    show_after= (data or {}).get('show', True)
 
     if not ip:
         return jsonify(_err('TV IP address is required')), 400
@@ -656,13 +684,7 @@ def upload():
         def do_upload(a):
             # upload() transfers the full JPEG over a D2D socket whose timeout is
             # _CONNECT_TIMEOUT (90 s); the execute() deadline below matches it.
-            content_id = a.upload(temp_path, matte=matte)
-            if content_id and show_after:
-                try:
-                    _show_artwork(a, content_id)
-                except Exception:
-                    pass  # display failure is non-fatal
-            return content_id
+            return a.upload(temp_path, matte=matte)
 
         # retry=False: a timed-out upload may already be on the TV.
         content_id = get_tv_conn(ip).execute(

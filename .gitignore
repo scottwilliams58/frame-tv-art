@@ -9,7 +9,7 @@ env/
 
 # App
 uploads/
-samsung_tv_token.txt
+samsung_tv_token*.txt
 
 # macOS
 .DS_Store

@@ -195,8 +195,11 @@ class TVConnection:
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------
-    def execute(self, ip: str, fn):
+    def execute(self, ip: str, fn, timeout: float = _OP_TIMEOUT + 5, retry: bool = True):
         """Run fn(art) using the live connection, reconnecting once on failure.
+
+        Pass retry=False for non-idempotent calls (e.g. upload), where a
+        timed-out first attempt may still have reached the TV.
 
         Bug #1 fix: _connect() was previously called OUTSIDE the try/except,
         so connection-phase failures (TV refuses handshake, pairing timeout)
@@ -208,14 +211,17 @@ class TVConnection:
                 try:
                     if self._art is None or not self._art.is_alive():
                         self._connect(ip)
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _ex:
-                        _fut = _ex.submit(fn, self._art)
-                        try:
-                            return _fut.result(timeout=_OP_TIMEOUT + 5)
-                        except concurrent.futures.TimeoutError:
-                            self._close_art()
-                            raise TimeoutError(
-                                f'TV did not respond within {_OP_TIMEOUT + 5}s')
+                    # Not a `with` block: its exit waits for the worker, which
+                    # would hold the lock past the deadline.
+                    _ex = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+                    _fut = _ex.submit(fn, self._art)
+                    try:
+                        return _fut.result(timeout=timeout)
+                    except concurrent.futures.TimeoutError:
+                        self._close_art()
+                        raise TimeoutError(f'TV did not respond within {timeout}s')
+                    finally:
+                        _ex.shutdown(wait=False)
                 except Exception as e:
                     logger.warning('TV call failed (attempt %d): %s', attempt + 1, e)
                     self._close_art()
@@ -224,7 +230,7 @@ class TVConnection:
                         'unauthorized' not in type(e).__name__.lower()
                         and any(kw in err_str for kw in ('timeout', 'connection', 'channel', 'broken', 'pipe'))
                     )
-                    if attempt == 0 and retriable:
+                    if attempt == 0 and retry and retriable:
                         time.sleep(1.5)
                         continue
                     raise
@@ -420,8 +426,8 @@ def upload():
         img.save(temp_path, 'JPEG', quality=95, optimize=True)
 
         def do_upload(a):
-            # upload() transfers the full JPEG over a D2D socket; _CONNECT_TIMEOUT
-            # (90 s) is used as the D2D socket timeout, so large files are fine.
+            # upload() transfers the full JPEG over a D2D socket whose timeout is
+            # _CONNECT_TIMEOUT (90 s); the execute() deadline below matches it.
             content_id = a.upload(temp_path, matte=matte)
             if content_id and show_after:
                 try:
@@ -430,7 +436,9 @@ def upload():
                     pass  # display failure is non-fatal
             return content_id
 
-        content_id = get_tv_conn(ip).execute(ip, do_upload)
+        # retry=False: a timed-out upload may already be on the TV.
+        content_id = get_tv_conn(ip).execute(
+            ip, do_upload, timeout=_CONNECT_TIMEOUT + 5, retry=False)
         return jsonify({'success': True, 'content_id': content_id})
     except Exception as e:
         return jsonify(_err('Upload to TV failed', e)), 502
@@ -466,22 +474,29 @@ def artwork_thumbnails():
         if not validate_content_id(cid):
             return jsonify(_err(f'Invalid content_id: {cid}')), 400
 
+    # Filled incrementally so thumbnails fetched before a timeout still return.
+    thumbnails = {}
+    deadline = time.monotonic() + _OP_TIMEOUT
+
     def do_batch(a):
-        result = {}
         for cid in id_list:
+            if time.monotonic() >= deadline:
+                break
             try:
                 raw = a.get_thumbnail(cid)   # single string -> bytearray | None
                 if raw:
-                    result[cid] = 'data:image/jpeg;base64,' + base64.b64encode(bytes(raw)).decode()
-            except Exception:
-                pass   # skip failed individual thumbnails
-        return result
+                    thumbnails[cid] = 'data:image/jpeg;base64,' + base64.b64encode(bytes(raw)).decode()
+            except Exception as e:
+                logger.warning('thumbnail %s failed: %s', cid, e)
 
     try:
-        thumbnails = get_tv_conn(ip).execute(ip, do_batch)
-        return jsonify({'success': True, 'thumbnails': thumbnails})
+        get_tv_conn(ip).execute(ip, do_batch, retry=False)
     except Exception as e:
-        return jsonify(_err('Could not fetch thumbnails', e)), 502
+        if not thumbnails:
+            return jsonify(_err('Could not fetch thumbnails', e)), 502
+        logger.warning('thumbnails: returning %d of %d after error: %s',
+                       len(thumbnails), len(id_list), e)
+    return jsonify({'success': True, 'thumbnails': dict(thumbnails)})
 
 
 @app.route('/api/select', methods=['POST'])

@@ -9,6 +9,7 @@ Verifies that:
 
 import sys
 import os
+import time
 import types
 import unittest
 from unittest.mock import MagicMock, patch
@@ -126,6 +127,74 @@ class TestRetryLogic(unittest.TestCase):
         self.assertEqual(connect_mock.call_count, 1)
         self.assertEqual(sleep_mock.call_count, 0)
 
+
+class TestExecuteTimeout(unittest.TestCase):
+
+    def _blocking_fn(self, release):
+        return MagicMock(side_effect=lambda art: release.wait(5))
+
+    @patch('time.sleep')
+    def test_timeout_releases_before_worker_finishes(self, sleep_mock):
+        """execute() must raise at its deadline, not wait for the stuck worker."""
+        import threading
+        release = threading.Event()
+        tv = _make_tv()
+        fn = self._blocking_fn(release)
+
+        start = time.monotonic()
+        with patch.object(tv, '_connect'):
+            with self.assertRaises(TimeoutError):
+                tv.execute('192.168.1.1', fn, timeout=0.2, retry=False)
+        elapsed = time.monotonic() - start
+        release.set()
+
+        self.assertLess(elapsed, 1.0, 'per-call timeout should override the 25 s default')
+        self.assertFalse(tv._lock.locked(), 'lock must be released after a timeout')
+
+    @patch('time.sleep')
+    def test_retry_false_runs_fn_once_on_timeout(self, sleep_mock):
+        """Non-idempotent calls (upload) must not be re-sent after a timeout."""
+        import threading
+        release = threading.Event()
+        tv = _make_tv()
+        fn = self._blocking_fn(release)
+
+        with patch.object(tv, '_connect'):
+            with self.assertRaises(TimeoutError):
+                tv.execute('192.168.1.1', fn, timeout=0.2, retry=False)
+        release.set()
+
+        self.assertEqual(fn.call_count, 1)
+        self.assertEqual(sleep_mock.call_count, 0)
+
+    @patch('time.sleep')
+    def test_deadline_timeout_not_retried(self, sleep_mock):
+        """The execute() deadline is not retried: a hung TV would double the lock hold."""
+        import threading
+        release = threading.Event()
+        tv = _make_tv()
+        fn = self._blocking_fn(release)
+
+        with patch.object(tv, '_connect'):
+            with self.assertRaises(TimeoutError):
+                tv.execute('192.168.1.1', fn, timeout=0.2)
+        release.set()
+
+        self.assertEqual(fn.call_count, 1)
+        self.assertEqual(sleep_mock.call_count, 0)
+
+    @patch('time.sleep')
+    def test_retry_false_skips_retriable_connection_error(self, sleep_mock):
+        """A mid-transfer 'broken pipe' must not re-send an upload."""
+        tv = _make_tv()
+        fn = MagicMock(side_effect=ConnectionError('broken pipe'))
+
+        with patch.object(tv, '_connect'):
+            with self.assertRaises(ConnectionError):
+                tv.execute('192.168.1.1', fn, retry=False)
+
+        self.assertEqual(fn.call_count, 1)
+        self.assertEqual(sleep_mock.call_count, 0)
 
 if __name__ == '__main__':
     unittest.main()

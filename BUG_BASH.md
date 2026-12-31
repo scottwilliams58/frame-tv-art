@@ -1,6 +1,6 @@
 # Bug Bash Report — Frame TV Art Uploader
 
-**Date:** 2026-03-02 · **Updated:** 2026-09-24 (status column; bugs 17–19)
+**Date:** 2026-03-02 · **Updated:** 2026-12-31 (bugs 20–28)
 **Files reviewed:** `app.py`, `static/js/app.js`, `templates/index.html`, `static/css/style.css`
 
 ---
@@ -265,6 +265,24 @@ Up to 12 sequential D2D fetches shared one 25 s deadline; one slow thumbnail dis
 
 ---
 
+## 2026-12-31 — settings, mattes, connection, bulk upload
+
+Checked against a simulated TV (`tests/fake_tv.py`), not a real one.
+
+- **20. Save overwrote the TV's settings.** The page read `color` but the TV reports `color_temperature`; shuffle and display time come from the separate slideshow status, which was never read; `brightness_sensor_setting` was read as `brightness_sensor`. Save then sent every control, defaults included. **Fix:** read all of them on connect, and send only the settings the user changed.
+- **21. Color temperature used preset names.** The TV takes a number from -5 to 5, not `cool` / `warm1`. **Fix:** slider and matching validation.
+- **22. Changing shuffle could stop the slideshow.** One command sets duration, order and category, and the library defaults a missing duration to 0. **Fix:** `_write_slideshow()` fills gaps from the current status, and uses the pre-2022 command if the TV rejects the new one. Display time gained "Don't rotate".
+- **23. Matte picker only offered None.** samsungtvws 3.x returns `{matte_types, matte_colors}`, not a list. **Fix:** `normalize_mattes()`.
+- **24. TV address fixed to 192.168.1.x, last number forgotten.** **Fix:** one full address field, remembered.
+- **25. Page gave up on pairing at 25 s; the server allows 90 s.** **Fix:** `CONNECT_TIMEOUT_MS`.
+- **26. Bulk upload stretched non-16:9 crops.** **Fix:** output keeps the crop's shape, as single upload does.
+- **27. Only the first 12 artworks got thumbnails.** **Fix:** load as they scroll into view, 4 per request.
+- **28. `Frame TV Art.app` and `.claude/launch.json` pointed at old folders.** **Fix:** both find the project relative to themselves.
+
+**Still open:** the 1-10 brightness range is unconfirmed on the TV. The Figma Code Connect files need node IDs, but the file named in `figma.config.json` is empty.
+
+---
+
 ## Summary Table
 
 | # | File | Severity | Summary | Status |
@@ -288,3 +306,12 @@ Up to 12 sequential D2D fetches shared one 25 s deadline; one slow thumbnail dis
 | 17 | app.py, app.js | 🔴 | Upload capped at 25 s; retriable errors re-sent upload | Fixed — needs TV check |
 | 18 | app.py | 🟡 | Deadline didn't release lock until worker finished | Fixed |
 | 19 | app.py | 🟡 | Thumbnail batch all-or-nothing; errors swallowed | Fixed — needs TV check |
+| 20 | app.py, app.js | 🔴 | Save overwrote TV settings with page defaults | Fixed — needs TV check |
+| 21 | app.py, app.js | 🔴 | Color temperature sent as preset names | Fixed — needs TV check |
+| 22 | app.py | 🟡 | Changing shuffle could stop the slideshow | Fixed — needs TV check |
+| 23 | app.py, app.js | 🟡 | Matte picker only offered None | Fixed — needs TV check |
+| 24 | index.html, app.js | 🟡 | TV address fixed to 192.168.1.x | Fixed |
+| 25 | app.js | 🟡 | Page gave up on pairing at 25 s | Fixed — needs TV check |
+| 26 | app.js | 🟡 | Bulk upload stretched non-16:9 crops | Fixed |
+| 27 | app.js | 🟢 | Only 12 artworks got thumbnails | Fixed — needs TV check |
+| 28 | Frame TV Art.app | 🟢 | Launcher pointed at an old folder | Fixed — needs Mac check |

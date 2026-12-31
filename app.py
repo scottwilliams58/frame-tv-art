@@ -103,10 +103,10 @@ def validate_content_id(cid: str) -> bool:
 
 _VALID_MOTION_TIMERS  = {'off', '5', '15', '30', '60', '120', '240'}
 _VALID_MOTION_SENS    = {'1', '2', '3'}
-_VALID_COLOR_TEMPS    = {'cool', 'natural', 'warm1', 'warm2'}
 _VALID_ARTMODE_MODES  = {'on', 'off'}
 # Bug #12 fix: allowlist matching the HTML <select> options.
-_VALID_DISPLAY_TIMERS = {'1', '3', '5', '10', '15', '30', '60', '180', '720', '1440'}
+# 'off' stops the slideshow so the current artwork stays up.
+_VALID_DISPLAY_TIMERS = {'off', '1', '3', '5', '10', '15', '30', '60', '180', '720', '1440'}
 
 def validate_artmode_settings(s: dict) -> list:
     """Return a list of validation error strings (empty = all good)."""
@@ -120,10 +120,16 @@ def validate_artmode_settings(s: dict) -> list:
             errors.append('brightness must be an integer')
     # Bug #12 fix: was int()-only check with no range/allowlist.
     if 'display_timer' in s and str(s['display_timer']) not in _VALID_DISPLAY_TIMERS:
-        valid = ', '.join(sorted(_VALID_DISPLAY_TIMERS, key=int))
+        valid = 'off, ' + ', '.join(sorted(_VALID_DISPLAY_TIMERS - {'off'}, key=int))
         errors.append(f'display_timer must be one of: {valid}')
-    if 'color' in s and s['color'] not in _VALID_COLOR_TEMPS:
-        errors.append(f"color must be one of {sorted(_VALID_COLOR_TEMPS)}")
+    # The TV takes color temperature as a number, not a preset name.
+    if 'color_temperature' in s:
+        try:
+            val = int(s['color_temperature'])
+            if not (-5 <= val <= 5):
+                errors.append('color_temperature must be -5 to 5')
+        except (TypeError, ValueError):
+            errors.append('color_temperature must be an integer')
     if 'shuffle' in s and not isinstance(s['shuffle'], bool):
         errors.append('shuffle must be a boolean')
     if 'motion_timer' in s and str(s['motion_timer']) not in _VALID_MOTION_TIMERS:
@@ -133,6 +139,123 @@ def validate_artmode_settings(s: dict) -> list:
     if 'brightness_sensor' in s and not isinstance(s['brightness_sensor'], bool):
         errors.append('brightness_sensor must be a boolean')
     return errors
+
+
+# ── Reading the TV's answers ─────────────────────────────────────────────────
+
+# TV item name -> the name the page and our POST endpoint use.
+_SETTING_ALIASES = {'brightness_sensor_setting': 'brightness_sensor'}
+
+
+def normalize_artmode_settings(raw) -> dict:
+    """Flatten get_artmode_settings() into {name: value}.
+
+    The TV may return a dict with a JSON-encoded 'data' list, a plain list, or
+    a flat dict.
+    """
+    items = raw
+    if isinstance(raw, dict):
+        items = raw.get('data')
+        if isinstance(items, str):
+            try:
+                items = json.loads(items)
+            except json.JSONDecodeError:
+                items = None
+    if isinstance(items, list):
+        settings = {i['item']: i.get('value')
+                    for i in items if isinstance(i, dict) and 'item' in i}
+    elif isinstance(raw, dict):
+        settings = {k: v for k, v in raw.items()
+                    if k not in ('event', 'request_id', 'id', 'data')}
+    else:
+        settings = {}
+    return {_SETTING_ALIASES.get(k, k): v for k, v in settings.items()}
+
+
+def normalize_slideshow(status) -> dict:
+    """Turn the TV's slideshow status into our display_timer / shuffle values."""
+    result = {}
+    if isinstance(status, dict):
+        if status.get('value') is not None:
+            value = str(status['value'])
+            result['display_timer'] = 'off' if value == '0' else value
+        if status.get('type'):
+            result['shuffle'] = status['type'] == 'shuffleslideshow'
+    return result
+
+
+def normalize_mattes(raw) -> list:
+    """Turn get_matte_list() into [{'matte_type': str, 'color': [str, ...]}].
+
+    samsungtvws 3.x returns {'matte_types': [...], 'matte_colors': [...]};
+    a matte ID is '<type>_<color>'. Older versions returned a list.
+    """
+    def names(items, *keys):
+        found = []
+        for item in items or []:
+            if isinstance(item, dict):
+                item = next((item[k] for k in keys if item.get(k)), None)
+            if isinstance(item, str) and item != 'none' and item not in found:
+                found.append(item)
+        return found
+
+    if isinstance(raw, dict):
+        colors = names(raw.get('matte_colors'), 'color', 'matte_color')
+        return [{'matte_type': t, 'color': colors}
+                for t in names(raw.get('matte_types'), 'matte_type', 'type', 'matte_id')]
+    if isinstance(raw, list):
+        result = []
+        for item in raw:
+            for t in names([item], 'matte_type', 'type', 'id'):
+                own = item.get('color') if isinstance(item, dict) else None
+                result.append({'matte_type': t,
+                               'color': names(own) if isinstance(own, list) else []})
+        return result
+    return []
+
+
+def _slideshow_call(art, new_api: str, legacy_api: str, **kwargs):
+    """Call the 2022+ slideshow command, or the older one if the TV rejects it."""
+    from samsungtvws.exceptions import ResponseError
+    try:
+        return getattr(art, new_api)(**kwargs)
+    except ResponseError:
+        return getattr(art, legacy_api)(**kwargs)
+
+
+def _read_slideshow(art):
+    """Return the slideshow status, or None if this TV doesn't report one."""
+    from samsungtvws.exceptions import ResponseError
+    try:
+        return _slideshow_call(art, 'get_slideshow_status', 'get_auto_rotation_status')
+    except ResponseError as e:
+        logger.warning('TV did not report slideshow status: %s', e)
+        return None
+
+
+def _write_slideshow(art, shuffle, display_timer):
+    """Change shuffle and/or display_timer, keeping whichever one is None.
+
+    One TV command sets duration, order and category together, and the library
+    defaults an omitted duration to 0 (slideshow off), so fill the gaps from the
+    TV's current status.
+    """
+    status = _read_slideshow(art)
+    current = normalize_slideshow(status)
+    if display_timer is None:
+        if 'display_timer' not in current:
+            raise RuntimeError('TV did not report its current display time')
+        display_timer = current['display_timer']
+    if shuffle is None:
+        shuffle = current.get('shuffle', False)
+    kwargs = {
+        'duration': 0 if str(display_timer) == 'off' else int(display_timer),
+        'type': bool(shuffle),
+    }
+    category_id = (status or {}).get('category_id')
+    if category_id:
+        kwargs['category_id'] = category_id
+    _slideshow_call(art, 'set_slideshow_status', 'set_auto_rotation_status', **kwargs)
 
 
 def _err(msg: str, exc=None) -> dict:
@@ -543,36 +666,12 @@ def get_artmode_settings():
     if not validate_ip(ip):
         return jsonify(_err('Invalid IP address')), 400
     try:
-        raw = get_tv_conn(ip).execute(ip, lambda a: a.get_artmode_settings())
+        def do_get(a):
+            settings = normalize_artmode_settings(a.get_artmode_settings())
+            settings.update(normalize_slideshow(_read_slideshow(a)))
+            return settings
 
-        # Normalise the response: the TV may return a dict with a JSON-encoded
-        # 'data' list, a plain list, or a flat dict.
-        settings = {}
-        if isinstance(raw, dict):
-            data_field = raw.get('data')
-            if isinstance(data_field, str):
-                try:
-                    data_list = json.loads(data_field)
-                    if isinstance(data_list, list):
-                        settings = {
-                            item['item']: item.get('value')
-                            for item in data_list
-                            if isinstance(item, dict) and 'item' in item
-                        }
-                except (json.JSONDecodeError, KeyError):
-                    pass
-            if not settings:
-                settings = {
-                    k: v for k, v in raw.items()
-                    if k not in ('event', 'request_id', 'id', 'data')
-                }
-        elif isinstance(raw, list):
-            settings = {
-                item['item']: item.get('value')
-                for item in raw
-                if isinstance(item, dict) and 'item' in item
-            }
-
+        settings = get_tv_conn(ip).execute(ip, do_get)
         return jsonify({'success': True, 'settings': settings})
     except Exception as e:
         return jsonify(_err('Could not fetch Art Mode settings', e)), 502
@@ -591,7 +690,7 @@ def get_mattes():
         return jsonify(_err('Invalid IP address')), 400
     try:
         result = get_tv_conn(ip).execute(ip, lambda a: a.get_matte_list())
-        return jsonify({'success': True, 'mattes': result})
+        return jsonify({'success': True, 'mattes': normalize_mattes(result)})
     except Exception as e:
         return jsonify(_err('Could not fetch matte list', e)), 502
 
@@ -623,7 +722,7 @@ def set_artmode_settings():
     # The samsungtvws library does not expose a set_artmode_settings(); we must
     # call each setter individually.
     brightness = settings.pop('brightness', None)
-    color      = settings.pop('color', None)
+    color_temperature = settings.pop('color_temperature', None)
     shuffle    = settings.pop('shuffle', None)
     display_timer = settings.pop('display_timer', None)
 
@@ -631,17 +730,10 @@ def set_artmode_settings():
         def do_set(a):
             if brightness is not None:
                 a.set_brightness(int(brightness))
-            if color is not None:
-                a.set_color_temperature(color)
-            # set_slideshow_status handles both shuffle and display_timer together.
-            # duration=0 means off; type=True means shuffled.
+            if color_temperature is not None:
+                a.set_color_temperature(int(color_temperature))
             if shuffle is not None or display_timer is not None:
-                kwargs = {}
-                if display_timer is not None:
-                    kwargs['duration'] = int(display_timer)
-                if shuffle is not None:
-                    kwargs['type'] = bool(shuffle)
-                a.set_slideshow_status(**kwargs)
+                _write_slideshow(a, shuffle, display_timer)
             if motion_timer is not None:
                 a.set_motion_timer(str(motion_timer))
             if motion_sensitivity is not None:

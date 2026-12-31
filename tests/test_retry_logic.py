@@ -18,9 +18,12 @@ from unittest.mock import MagicMock, patch
 # Provide a minimal stub for samsungtvws so app.py can be imported without
 # the real package installed.
 # ---------------------------------------------------------------------------
-_samsungtvws_stub = types.ModuleType('samsungtvws')
-_samsungtvws_stub.SamsungTVArt = MagicMock  # placeholder class
-sys.modules.setdefault('samsungtvws', _samsungtvws_stub)
+try:
+    import samsungtvws  # noqa: F401
+except ImportError:
+    _samsungtvws_stub = types.ModuleType('samsungtvws')
+    _samsungtvws_stub.SamsungTVArt = MagicMock  # placeholder class
+    sys.modules['samsungtvws'] = _samsungtvws_stub
 
 # Add the project root to sys.path so we can import app directly.
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))

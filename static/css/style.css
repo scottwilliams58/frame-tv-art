@@ -260,40 +260,6 @@ html, body {
   display: flex;
   gap: 8px;
 }
-.ip-input-group {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  background: var(--surface2);
-  border: 1px solid var(--border2);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  transition: border-color .15s;
-}
-.ip-input-group:focus-within { border-color: var(--accent); }
-.ip-input-group .input {
-  flex: none;
-  background: transparent;
-  border: none;
-  border-radius: 0;
-  padding: 8px 4px 8px 12px;
-  min-width: 0;
-}
-.ip-prefix-label {
-  align-self: center;
-  padding: 0;
-  color: var(--muted);
-  font-size: 13px;
-  font-family: 'SF Mono', ui-monospace, monospace;
-  white-space: nowrap;
-  user-select: none;
-  flex-shrink: 0;
-}
-.ip-input-group .ip-last-octet {
-  flex: 1;
-  padding: 8px 12px;
-  text-align: left;
-}
 .input {
   flex: 1;
   background: var(--surface2);
@@ -570,7 +536,7 @@ html, body {
   overflow: hidden;
   flex-shrink: 0;
 }
-.artwork-thumb svg { opacity: .4; }
+.artwork-thumb svg.lucide { width: 18px; height: 18px; opacity: .4; }
 
 /* ── Toast ── */
 .toast {
@@ -948,5 +914,4 @@ svg.lucide {
 .card-body--flush-top { padding-top: 0; }
 .empty-icon { width: 32px !important; height: 32px !important; color: var(--muted); }
 .setting-row--tight { margin-bottom: 6px; }
-.setting-name--block { display: block; margin-bottom: 10px; }
 .btn--fill { flex: 1; }

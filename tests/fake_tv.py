@@ -1,0 +1,44 @@
+"""A pretend Frame TV: the real samsungtvws client with its network calls replaced.
+
+The answers follow the shapes samsungtvws 3.0.4 parses. They have not been
+compared with a real TV.
+"""
+
+import json
+
+from samsungtvws.art import SamsungTVArt
+from samsungtvws.exceptions import ResponseError
+
+
+class FakeTVArt(SamsungTVArt):
+    def __init__(self, *args, legacy_slideshow=False, **kwargs):
+        super().__init__(*args or ('192.168.50.7',), **kwargs)
+        self.legacy_slideshow = legacy_slideshow
+        self.sent = []   # every set_* request, in order
+        self.settings = {
+            'brightness': '7', 'color_temperature': '-2', 'motion_timer': '30',
+            'motion_sensitivity': '3', 'brightness_sensor_setting': 'on',
+        }
+        self.slideshow = {'value': '15', 'type': 'shuffleslideshow', 'category_id': 'MY-C0004'}
+
+    def _request_json(self, request, *, wait_for_sub_event=None, **params):
+        if request.startswith('set_'):
+            self.sent.append((request, params))
+        if request.endswith('slideshow_status') and self.legacy_slideshow:
+            raise ResponseError(f'`{request}` request failed with error number -1')
+        if request == 'get_artmode_settings':
+            items = [{'item': k, 'value': v} for k, v in self.settings.items()]
+            return {'event': 'artmode_settings', 'data': json.dumps(items)}
+        if request in ('get_slideshow_status', 'get_auto_rotation_status'):
+            return dict(self.slideshow)
+        if request in ('set_slideshow_status', 'set_auto_rotation_status'):
+            self.slideshow = dict(params)
+        elif request == 'get_matte_list':
+            return {
+                'matte_type_list': json.dumps(
+                    [{'matte_type': 'none'}, {'matte_type': 'modern'}, {'matte_type': 'shadowbox'}]),
+                'matte_color_list': json.dumps([{'color': 'black'}, {'color': 'polar'}]),
+            }
+        elif request.startswith('set_'):
+            self.settings[request[len('set_'):]] = params.get('value')
+        return {}

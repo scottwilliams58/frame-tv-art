@@ -967,13 +967,31 @@ async function loadArtworks() {
   } catch { artworksGrid.innerHTML = '<span class="muted">Failed to load.</span>'; }
 }
 
+// The TV can miss a display request that comes too soon after another, so send one
+// at a time. If the user picks several, only the latest is sent next.
+// The server may wait, time out and retry once: allow for both attempts.
+const SELECT_TIMEOUT_MS = 40000;
+let showingArtwork = false;
+let nextArtwork = null;
+
 async function selectArtwork(contentId) {
   if (!tvConnected) return;
-  try {
-    const data = await api('/api/select', 'POST', { ip: tvIp, content_id: contentId });
-    showToast(data.success ? 'Displaying artwork on TV.' : (data.error || 'Could not select artwork.'),
-              data.success ? 'success' : 'error');
-  } catch { showToast('Request failed.', 'error'); }
+  nextArtwork = contentId;
+  showToast('Sending artwork to the TV…');
+  if (showingArtwork) return;
+  showingArtwork = true;
+  while (nextArtwork && tvConnected) {
+    const id = nextArtwork;
+    nextArtwork = null;
+    let message = 'Displaying artwork on TV.', type = 'success';
+    try {
+      const data = await api('/api/select', 'POST', { ip: tvIp, content_id: id }, SELECT_TIMEOUT_MS);
+      if (!data.success) { message = data.error || 'Could not select artwork.'; type = 'error'; }
+    } catch { message = 'Request failed.'; type = 'error'; }
+    if (!nextArtwork) showToast(message, type);
+  }
+  nextArtwork = null;
+  showingArtwork = false;
 }
 
 /* ── Removing artworks ── */

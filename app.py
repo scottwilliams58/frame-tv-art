@@ -259,6 +259,26 @@ def _write_slideshow(art, shuffle, display_timer):
     _slideshow_call(art, 'set_slideshow_status', 'set_auto_rotation_status', **kwargs)
 
 
+# A real 2024 Frame never answered a display request sent about 2 s after another
+# one, so leave this gap between them. The exact time it needs is a guess.
+_SHOW_GAP = 3
+# A display request normally answers in about a second; give up on a lost one early
+# enough to repeat it within the page's time limit.
+_SHOW_TIMEOUT = 8
+_last_shown: dict = {}   # TV address -> time.monotonic() of its last display request
+
+
+def _show_artwork(art, content_id):
+    """Display an artwork, first letting the TV settle after the previous one."""
+    wait = _last_shown.get(art.host, float('-inf')) + _SHOW_GAP - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    try:
+        art.select_image(content_id, show=True)
+    finally:
+        _last_shown[art.host] = time.monotonic()
+
+
 # How long to watch for the TV switching itself into Art Mode after a save.
 _ARTMODE_WATCH = 2
 
@@ -385,11 +405,14 @@ class TVConnection:
         self._last_used = 0.0
 
     # ------------------------------------------------------------------
-    def execute(self, ip: str, fn, timeout: float = _OP_TIMEOUT + 5, retry: bool = True):
+    def execute(self, ip: str, fn, timeout: float = _OP_TIMEOUT + 5, retry: bool = True,
+                retry_deadline: bool = False):
         """Run fn(art) using the live connection, reconnecting once on failure.
 
         Pass retry=False for non-idempotent calls (e.g. upload), where a
         timed-out first attempt may still have reached the TV.
+        Pass retry_deadline=True to also retry when fn() ran out of time; use it
+        only with a short timeout, because it can hold the lock for twice as long.
 
         Bug #1 fix: _connect() was previously called OUTSIDE the try/except,
         so connection-phase failures (TV refuses handshake, pairing timeout)
@@ -398,6 +421,7 @@ class TVConnection:
         """
         with self._lock:
             for attempt in range(2):
+                out_of_time = False
                 try:
                     if self._art is None or not self._art.is_alive() or (
                             time.monotonic() - self._last_used >= _IDLE_CHECK_AFTER
@@ -412,6 +436,7 @@ class TVConnection:
                         self._last_used = time.monotonic()
                         return result
                     except concurrent.futures.TimeoutError:
+                        out_of_time = True
                         self._close_art()
                         raise TimeoutError(f'TV did not respond within {timeout}s')
                     finally:
@@ -424,7 +449,8 @@ class TVConnection:
                         'unauthorized' not in type(e).__name__.lower()
                         and any(kw in err_str for kw in ('timeout', 'connection', 'channel', 'broken', 'pipe'))
                     )
-                    if attempt == 0 and retry and retriable:
+                    if attempt == 0 and retry and (
+                            retriable or (out_of_time and retry_deadline)):
                         time.sleep(1.5)
                         continue
                     raise
@@ -625,7 +651,7 @@ def upload():
             content_id = a.upload(temp_path, matte=matte)
             if content_id and show_after:
                 try:
-                    a.select_image(content_id, show=True)
+                    _show_artwork(a, content_id)
                 except Exception:
                     pass  # display failure is non-fatal
             return content_id
@@ -696,7 +722,9 @@ def select():
     if not validate_content_id(content_id):
         return jsonify(_err('Invalid content ID')), 400
     try:
-        get_tv_conn(ip).execute(ip, lambda a: a.select_image(content_id, show=True))
+        # Showing the same artwork twice is harmless, so repeat it if it gets lost.
+        get_tv_conn(ip).execute(ip, lambda a: _show_artwork(a, content_id),
+                                timeout=_SHOW_GAP + _SHOW_TIMEOUT, retry_deadline=True)
         return jsonify({'success': True})
     except Exception as e:
         return jsonify(_err('Could not select artwork', e)), 502

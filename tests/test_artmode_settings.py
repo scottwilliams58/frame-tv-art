@@ -113,3 +113,21 @@ def test_save_leaves_art_mode_as_it_was(tv, client, monkeypatch, mode, switches_
     tv.switches_itself_on = switches_itself_on
     assert save(client, brightness=4).status_code == 200
     assert tv.artmode == mode
+
+
+def test_save_right_after_turning_art_mode_on_keeps_it_on(tv, client, monkeypatch):
+    monkeypatch.setattr(app_module, '_ARTMODE_WATCH', 0)
+    monkeypatch.setattr(app_module, '_asked_for_art', {})
+    tv.artmode = 'off'
+    assert client.post('/api/artmode', json={'ip': IP, 'mode': 'on'}).status_code == 200
+    # A real TV may still answer "off" for a moment, then switch.
+    tv.artmode, tv.switches_itself_on = 'off', True
+    assert save(client, brightness=4).status_code == 200
+    assert tv.artmode == 'on'
+
+
+@pytest.mark.parametrize('current', ['MY_F0002', None])
+def test_now_reports_art_mode_even_if_the_artwork_is_unknown(tv, client, current):
+    tv.artmode, tv.current = 'off', current
+    data = client.get(f'/api/now?ip={IP}').get_json()
+    assert data == {'success': True, 'artmode': 'off', 'content_id': current}

@@ -16,6 +16,7 @@ class FakeTVArt(SamsungTVArt):
         self.legacy_slideshow = legacy_slideshow
         self.artmode = 'on'
         self.switches_itself_on = False   # turn Art Mode on when a setting changes
+        self.current = None              # artwork on screen; None: the TV won't say
         self.artworks = list(artworks)   # content IDs, repeats allowed
         self.locked = set(locked)        # IDs the TV refuses to delete
         self.sent = []   # every set_* and delete request, in order
@@ -37,6 +38,13 @@ class FakeTVArt(SamsungTVArt):
             return {}
         if request.startswith('set_') and self.switches_itself_on:
             self.artmode = 'on'
+        if request == 'get_current_artwork':
+            if self.current is None:
+                raise ResponseError(f'`{request}` request failed with error number -1')
+            return {'content_id': self.current}
+        if request == 'select_image':
+            self.current, self.artmode = params['content_id'], 'on'
+            return {}
         if request == 'get_content_list':
             return {'content_list': json.dumps([{'content_id': c} for c in self.artworks])}
         if request == 'delete_image_list':

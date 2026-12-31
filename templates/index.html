@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Frame TV Art Uploader</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.css"
         integrity="sha384-AMJcAgMUmNt1Zo4ranquGLeT5m7yOrVbtNsNk0oZohvxqKk6RRzXHqlEaS9gFXR7"
         crossorigin="anonymous" />
@@ -46,20 +47,20 @@
           <p class="upload-title">Drop an image here</p>
           <p class="upload-sub">or <button class="link-btn" id="browseBtn">browse files</button></p>
           <p class="upload-hint">JPEG · PNG · WEBP · HEIC</p>
-          <p class="upload-hint bulk-hint" id="bulkHint" style="display:none">Multiple files accepted in bulk mode</p>
+          <p class="upload-hint bulk-hint" id="bulkHint">Multiple files accepted in bulk mode</p>
         </div>
 
-        <div class="crop-wrapper" id="cropWrapper" style="display:none">
+        <div class="crop-wrapper" id="cropWrapper">
           <img id="cropImage" alt="Image to crop" />
         </div>
 
       </div>
 
-      <input type="file" id="fileInput" accept="image/*" style="display:none" />
-      <input type="file" id="fileInputBulk" accept="image/*" multiple style="display:none" />
+      <input type="file" id="fileInput" accept="image/*" />
+      <input type="file" id="fileInputBulk" accept="image/*" multiple />
 
       <!-- Single mode: crop controls -->
-      <div class="crop-controls" id="cropControls" style="display:none">
+      <div class="crop-controls" id="cropControls">
         <div class="control-row">
           <span class="control-label">Ratio</span>
           <div class="btn-group" id="ratioGroup">
@@ -84,7 +85,7 @@
       </div>
 
       <!-- Bulk mode: queue -->
-      <div class="bulk-queue" id="bulkQueue" style="display:none">
+      <div class="bulk-queue" id="bulkQueue">
         <div class="bulk-queue-header">
           <span class="bulk-queue-count" id="bulkCount">0 images</span>
           <div class="btn-group">
@@ -108,18 +109,15 @@
         <div class="card-body">
           <label class="field-label" for="tvIp">TV IP Address</label>
           <div class="input-row">
-            <span class="ip-prefix-label" id="tvIpPrefix">192.168.1.</span>
-            <div class="ip-input-group">
-              <input class="input ip-last-octet" id="tvIp" type="text" placeholder="" maxlength="3" spellcheck="false" autocomplete="off" inputmode="numeric" aria-label="Last IP octet" />
-            </div>
+            <input class="input" id="tvIp" type="text" value="192.168.1." placeholder="192.168.1.100" spellcheck="false" autocomplete="off" />
             <button class="btn-primary" id="connectBtn">Connect</button>
           </div>
           <p class="field-hint">Settings → General → Network → Network Status</p>
-          <div class="status-chip" id="statusChip" style="display:none">
+          <div class="status-chip" id="statusChip">
             <span class="status-dot" id="statusDot"></span>
             <span id="statusText"></span>
           </div>
-          <div class="alert alert--info" style="margin-top:10px;display:none" id="pairingAlert">
+          <div class="alert alert--info alert--spaced" id="pairingAlert">
             <strong>First-time pairing:</strong> Accept the connection request that appears on your TV screen.
           </div>
         </div>
@@ -139,7 +137,7 @@
       <!-- ── Upload Tab ── -->
       <div class="tab-content" id="panel-upload">
 
-        <div class="card" id="cardUpload" style="display:none">
+        <div class="card" id="cardUpload">
           <div class="card-header">
             <i data-lucide="send"></i>
             <span id="uploadCardTitle">Send to TV</span>
@@ -150,7 +148,7 @@
               <option value="none">None (full bleed)</option>
             </select>
 
-            <label class="field-label" style="margin-top:14px">Resolution</label>
+            <label class="field-label field-label--spaced">Resolution</label>
             <select class="select" id="resolutionSelect">
               <option value="3840,2160">4K — 3840 × 2160 (recommended)</option>
               <option value="1920,1080">FHD — 1920 × 1080</option>
@@ -162,29 +160,29 @@
             </div>
 
             <!-- Single mode button -->
-            <button class="btn-send" id="uploadBtn" style="display:none">
+            <button class="btn-send" id="uploadBtn">
               <i data-lucide="upload"></i>
               Send to Frame TV
             </button>
 
             <!-- Bulk mode button -->
-            <button class="btn-send" id="uploadBulkBtn" style="display:none">
+            <button class="btn-send" id="uploadBulkBtn">
               <i data-lucide="layers"></i>
               <span id="uploadBulkLabel">Upload All to Frame TV</span>
             </button>
 
             <!-- Progress -->
-            <div class="progress-wrap" id="progressWrap" style="display:none">
+            <div class="progress-wrap" id="progressWrap">
               <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
               <span class="progress-label" id="progressLabel">Preparing image…</span>
             </div>
 
             <!-- Result -->
-            <div class="result-msg success" id="resultSuccess" style="display:none">
+            <div class="result-msg success" id="resultSuccess">
               <i data-lucide="check-circle"></i>
               <span id="resultSuccessText"></span>
             </div>
-            <div class="result-msg error" id="resultError" style="display:none">
+            <div class="result-msg error" id="resultError">
               <i data-lucide="alert-circle"></i>
               <span id="resultErrorText"></span>
             </div>
@@ -192,15 +190,22 @@
         </div>
 
         <!-- My Artworks -->
-        <div class="card" id="cardArtworks" style="display:none">
+        <div class="card" id="cardArtworks">
           <div class="card-header">
             <i data-lucide="layout-grid"></i>
             My Artworks on TV
+            <button class="btn-secondary btn-sm" id="selectArtworks">Select</button>
             <button class="btn-icon" id="refreshArtworks" data-tooltip="Refresh list">
               <i data-lucide="refresh-cw"></i>
             </button>
           </div>
           <div class="card-body">
+            <div class="artworks-bar" id="artworksBar" hidden>
+              <span id="artworksCount" aria-live="polite"></span>
+              <button class="btn-secondary btn-sm" id="cancelSelect">Cancel</button>
+              <button class="btn-danger btn-sm" id="removeArtworks" disabled>Remove from TV</button>
+            </div>
+            <div class="result-msg error" id="artworksError" role="alert" hidden></div>
             <div class="artworks-grid" id="artworksGrid">
               <span class="muted">Loading…</span>
             </div>
@@ -210,18 +215,18 @@
       </div><!-- /panel-upload -->
 
       <!-- ── Art Mode Tab ── -->
-      <div class="tab-content" id="panel-artmode" style="display:none">
+      <div class="tab-content" id="panel-artmode">
 
         <!-- Not connected notice -->
         <div class="card" id="amNotConnected">
-          <div class="card-body" style="text-align:center;padding:28px 16px;gap:10px">
-            <i data-lucide="wifi-off" style="width:32px;height:32px;color:var(--muted)"></i>
+          <div class="card-body card-body--empty">
+            <i data-lucide="wifi-off" class="empty-icon"></i>
             <p class="muted">Connect to your TV to manage Art Mode settings.</p>
           </div>
         </div>
 
         <!-- Display settings -->
-        <div class="card" id="amDisplay" style="display:none">
+        <div class="card" id="amDisplay">
           <div class="card-header">
             <i data-lucide="tv-2"></i>
             Display
@@ -263,6 +268,7 @@
                 <span class="setting-desc">How long each artwork is shown</span>
               </div>
               <select class="select select--sm" id="displayTimer">
+                <option value="off">Don't rotate</option>
                 <option value="1">1 min</option>
                 <option value="3" selected>3 min</option>
                 <option value="5">5 min</option>
@@ -280,7 +286,7 @@
         </div>
 
         <!-- Appearance -->
-        <div class="card" id="amAppearance" style="display:none">
+        <div class="card" id="amAppearance">
           <div class="card-header">
             <i data-lucide="palette"></i>
             Appearance
@@ -289,26 +295,22 @@
 
             <!-- Brightness -->
             <div class="setting-col">
-              <div class="setting-row" style="margin-bottom:6px">
+              <div class="setting-row setting-row--tight">
                 <span class="setting-name"><i data-lucide="sun" class="setting-icon"></i> Brightness</span>
                 <span class="slider-val" id="brightnessVal">5</span>
               </div>
-              <input type="range" class="slider" id="brightnessSlider" min="1" max="10" value="5" />
+              <input type="range" class="slider" id="brightnessSlider" min="0" max="10" value="5" aria-label="Brightness" />
             </div>
 
             <div class="setting-divider"></div>
 
             <!-- Color temperature -->
             <div class="setting-col">
-              <span class="setting-name" style="display:block;margin-bottom:10px">
-                <i data-lucide="thermometer" class="setting-icon"></i> Color Temperature
-              </span>
-              <div class="btn-group" id="colorTempGroup">
-                <button class="btn-ratio" data-colortemp="cool" data-tooltip="Cool white">Cool</button>
-                <button class="btn-ratio active" data-colortemp="natural" data-tooltip="Neutral">Natural</button>
-                <button class="btn-ratio" data-colortemp="warm1" data-tooltip="Warm">Warm</button>
-                <button class="btn-ratio" data-colortemp="warm2" data-tooltip="Extra warm">Warmer</button>
+              <div class="setting-row setting-row--tight">
+                <span class="setting-name"><i data-lucide="thermometer" class="setting-icon"></i> Color Temperature</span>
+                <span class="slider-val" id="colorTempVal">0</span>
               </div>
+              <input type="range" class="slider" id="colorTempSlider" min="-5" max="5" value="0" aria-label="Color temperature" />
             </div>
 
             <div class="setting-divider"></div>
@@ -326,7 +328,7 @@
         </div>
 
         <!-- Motion detection -->
-        <div class="card" id="amMotion" style="display:none">
+        <div class="card" id="amMotion">
           <div class="card-header">
             <i data-lucide="activity"></i>
             Motion
@@ -369,20 +371,20 @@
         </div>
 
         <!-- Fetch / Save actions -->
-        <div class="card" id="amActions" style="display:none">
-          <div class="card-body" style="flex-direction:row;gap:8px">
-            <button class="btn-secondary" style="flex:1" id="fetchSettings">
+        <div class="card" id="amActions">
+          <div class="card-body card-body--row">
+            <button class="btn-secondary btn--fill" id="fetchSettings">
               <i data-lucide="download"></i> Fetch from TV
             </button>
-            <button class="btn-primary" style="flex:1" id="saveSettings">
+            <button class="btn-primary btn--fill" id="saveSettings">
               <i data-lucide="save"></i> Save to TV
             </button>
           </div>
-          <div class="card-body" style="padding-top:0">
-            <div class="result-msg success" id="amSuccess" style="display:none">
+          <div class="card-body card-body--flush-top">
+            <div class="result-msg success" id="amSuccess">
               <i data-lucide="check-circle"></i><span id="amSuccessText"></span>
             </div>
-            <div class="result-msg error" id="amError" style="display:none">
+            <div class="result-msg error" id="amError">
               <i data-lucide="alert-circle"></i><span id="amErrorText"></span>
             </div>
           </div>
@@ -393,6 +395,16 @@
     </section>
   </main>
 </div>
+
+<dialog class="confirm" id="removeDialog" aria-labelledby="removeTitle" aria-describedby="removeText">
+  <h2 id="removeTitle"></h2>
+  <div class="confirm-thumbs" id="removeThumbs"></div>
+  <p id="removeText">This deletes from the TV itself and can't be undone.</p>
+  <div class="confirm-actions">
+    <button class="btn-secondary" id="removeCancel" autofocus>Cancel</button>
+    <button class="btn-danger" id="removeConfirm">Remove</button>
+  </div>
+</dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.js"
         integrity="sha384-jzwsV9ieM/KUDMeo+d8dc+jm0GEl7ywPNwg10alB5BodVuC/Kx9RpEnyrl2Om9zH"

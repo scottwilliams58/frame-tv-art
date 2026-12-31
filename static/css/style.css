@@ -167,22 +167,20 @@ html, body {
 }
 
 /* ── Hidden-by-default elements (JS overrides display when needed) ──
-   These mirror the HTML style="display:none" attributes. Having them in CSS
-   too means that if Lucide or anything else clears the inline style, the
-   elements fall back to hidden rather than their natural block/flex value. */
+   The CSP blocks inline style attributes, so initial visibility lives here.
+   JS shows/hides via element.style.display (CSSOM), which CSP allows. */
 #cropWrapper, #cropControls,
 #bulkHint, #bulkQueue,
 #cardArtworks, #cardUpload,
 #uploadBtn, #uploadBulkBtn,
 #progressWrap,
 #resultSuccess, #resultError,
-#statusChip,
+#statusChip, #pairingAlert,
 #panel-artmode,
 #amDisplay, #amAppearance, #amMotion, #amActions,
 #amSuccess, #amError { display: none; }
 
-/* File inputs are never rendered visually — !important prevents any
-   accidental show even if inline style is stripped */
+/* File inputs are never rendered visually */
 #fileInput, #fileInputBulk { display: none !important; }
 
 /* ── Crop controls ── */
@@ -261,40 +259,6 @@ html, body {
 .input-row {
   display: flex;
   gap: 8px;
-}
-.ip-input-group {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  background: var(--surface2);
-  border: 1px solid var(--border2);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  transition: border-color .15s;
-}
-.ip-input-group:focus-within { border-color: var(--accent); }
-.ip-input-group .input {
-  flex: none;
-  background: transparent;
-  border: none;
-  border-radius: 0;
-  padding: 8px 4px 8px 12px;
-  min-width: 0;
-}
-.ip-prefix-label {
-  align-self: center;
-  padding: 0;
-  color: var(--muted);
-  font-size: 13px;
-  font-family: 'SF Mono', ui-monospace, monospace;
-  white-space: nowrap;
-  user-select: none;
-  flex-shrink: 0;
-}
-.ip-input-group .ip-last-octet {
-  flex: 1;
-  padding: 8px 12px;
-  text-align: left;
 }
 .input {
   flex: 1;
@@ -572,7 +536,67 @@ html, body {
   overflow: hidden;
   flex-shrink: 0;
 }
-.artwork-thumb svg { opacity: .4; }
+.artwork-thumb svg.lucide { width: 18px; height: 18px; opacity: .4; }
+
+/* ── Removing artworks ── */
+#selectArtworks { margin-left: auto; }
+#selectArtworks + .btn-icon { margin-left: 0; }
+.artworks-bar {
+  position: sticky;
+  top: 64px;   /* below the page header */
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--surface2);
+  border: 1px solid var(--border2);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+.artworks-bar[hidden], .result-msg[hidden] { display: none; }
+#artworksCount { margin-right: auto; }
+.artwork-item[aria-checked="true"] {
+  border-color: var(--error);
+  box-shadow: 0 0 0 1px var(--error);
+  color: var(--text);
+}
+.artwork-item--locked { opacity: .4; cursor: not-allowed; }
+.artwork-item:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.btn-danger {
+  background: #c9302c;   /* white text 5.3:1 */
+  color: #fff;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 7px 14px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.btn-danger:hover { background: #b02a26; }
+.btn-danger:disabled { opacity: .5; cursor: not-allowed; }
+.confirm {
+  margin: auto;
+  width: min(420px, calc(100vw - 32px));
+  padding: 20px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border2);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.confirm::backdrop { background: rgba(0,0,0,.6); }
+.confirm h2 { font-size: 16px; }
+.confirm p { font-size: 13px; color: var(--muted); }
+.confirm-thumbs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+  margin: 12px 0;
+}
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 /* ── Toast ── */
 .toast {
@@ -941,3 +965,13 @@ svg.lucide {
   }
   .panel--right { order: -1; }
 }
+
+/* ── Layout modifiers (replace inline style attributes blocked by CSP) ── */
+.alert--spaced { margin-top: 10px; }
+.field-label--spaced { margin-top: 14px; }
+.card-body--empty { text-align: center; padding: 28px 16px; gap: 10px; }
+.card-body--row { flex-direction: row; gap: 8px; }
+.card-body--flush-top { padding-top: 0; }
+.empty-icon { width: 32px !important; height: 32px !important; color: var(--muted); }
+.setting-row--tight { margin-bottom: 6px; }
+.btn--fill { flex: 1; }

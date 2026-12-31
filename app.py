@@ -7,6 +7,7 @@ import ipaddress
 import logging
 import threading
 import concurrent.futures
+import contextlib
 import tempfile
 from io import BytesIO
 from flask import Flask, render_template, request, jsonify
@@ -103,10 +104,10 @@ def validate_content_id(cid: str) -> bool:
 
 _VALID_MOTION_TIMERS  = {'off', '5', '15', '30', '60', '120', '240'}
 _VALID_MOTION_SENS    = {'1', '2', '3'}
-_VALID_COLOR_TEMPS    = {'cool', 'natural', 'warm1', 'warm2'}
 _VALID_ARTMODE_MODES  = {'on', 'off'}
 # Bug #12 fix: allowlist matching the HTML <select> options.
-_VALID_DISPLAY_TIMERS = {'1', '3', '5', '10', '15', '30', '60', '180', '720', '1440'}
+# 'off' stops the slideshow so the current artwork stays up.
+_VALID_DISPLAY_TIMERS = {'off', '1', '3', '5', '10', '15', '30', '60', '180', '720', '1440'}
 
 def validate_artmode_settings(s: dict) -> list:
     """Return a list of validation error strings (empty = all good)."""
@@ -114,16 +115,22 @@ def validate_artmode_settings(s: dict) -> list:
     if 'brightness' in s:
         try:
             val = int(s['brightness'])
-            if not (1 <= val <= 10):
-                errors.append('brightness must be 1–10')
+            if not (0 <= val <= 10):
+                errors.append('brightness must be 0–10')
         except (TypeError, ValueError):
             errors.append('brightness must be an integer')
     # Bug #12 fix: was int()-only check with no range/allowlist.
     if 'display_timer' in s and str(s['display_timer']) not in _VALID_DISPLAY_TIMERS:
-        valid = ', '.join(sorted(_VALID_DISPLAY_TIMERS, key=int))
+        valid = 'off, ' + ', '.join(sorted(_VALID_DISPLAY_TIMERS - {'off'}, key=int))
         errors.append(f'display_timer must be one of: {valid}')
-    if 'color' in s and s['color'] not in _VALID_COLOR_TEMPS:
-        errors.append(f"color must be one of {sorted(_VALID_COLOR_TEMPS)}")
+    # The TV takes color temperature as a number, not a preset name.
+    if 'color_temperature' in s:
+        try:
+            val = int(s['color_temperature'])
+            if not (-5 <= val <= 5):
+                errors.append('color_temperature must be -5 to 5')
+        except (TypeError, ValueError):
+            errors.append('color_temperature must be an integer')
     if 'shuffle' in s and not isinstance(s['shuffle'], bool):
         errors.append('shuffle must be a boolean')
     if 'motion_timer' in s and str(s['motion_timer']) not in _VALID_MOTION_TIMERS:
@@ -133,6 +140,174 @@ def validate_artmode_settings(s: dict) -> list:
     if 'brightness_sensor' in s and not isinstance(s['brightness_sensor'], bool):
         errors.append('brightness_sensor must be a boolean')
     return errors
+
+
+# ── Reading the TV's answers ─────────────────────────────────────────────────
+
+# TV item name -> the name the page and our POST endpoint use.
+_SETTING_ALIASES = {'brightness_sensor_setting': 'brightness_sensor'}
+
+
+def normalize_artmode_settings(raw) -> dict:
+    """Flatten get_artmode_settings() into {name: value}.
+
+    The TV may return a dict with a JSON-encoded 'data' list, a plain list, or
+    a flat dict.
+    """
+    items = raw
+    if isinstance(raw, dict):
+        items = raw.get('data')
+        if isinstance(items, str):
+            try:
+                items = json.loads(items)
+            except json.JSONDecodeError:
+                items = None
+    if isinstance(items, list):
+        settings = {i['item']: i.get('value')
+                    for i in items if isinstance(i, dict) and 'item' in i}
+    elif isinstance(raw, dict):
+        settings = {k: v for k, v in raw.items()
+                    if k not in ('event', 'request_id', 'id', 'data')}
+    else:
+        settings = {}
+    return {_SETTING_ALIASES.get(k, k): v for k, v in settings.items()}
+
+
+def normalize_slideshow(status) -> dict:
+    """Turn the TV's slideshow status into our display_timer / shuffle values."""
+    result = {}
+    if isinstance(status, dict):
+        if status.get('value') is not None:
+            value = str(status['value'])
+            result['display_timer'] = 'off' if value == '0' else value
+        if status.get('type'):
+            result['shuffle'] = status['type'] == 'shuffleslideshow'
+    return result
+
+
+def normalize_mattes(raw) -> list:
+    """Turn get_matte_list() into [{'matte_type': str, 'color': [str, ...]}].
+
+    samsungtvws 3.x returns {'matte_types': [...], 'matte_colors': [...]};
+    a matte ID is '<type>_<color>'. Older versions returned a list.
+    """
+    def names(items, *keys):
+        found = []
+        for item in items or []:
+            if isinstance(item, dict):
+                item = next((item[k] for k in keys if item.get(k)), None)
+            if isinstance(item, str) and item != 'none' and item not in found:
+                found.append(item)
+        return found
+
+    if isinstance(raw, dict):
+        colors = names(raw.get('matte_colors'), 'color', 'matte_color')
+        return [{'matte_type': t, 'color': colors}
+                for t in names(raw.get('matte_types'), 'matte_type', 'type', 'matte_id')]
+    if isinstance(raw, list):
+        result = []
+        for item in raw:
+            for t in names([item], 'matte_type', 'type', 'id'):
+                own = item.get('color') if isinstance(item, dict) else None
+                result.append({'matte_type': t,
+                               'color': names(own) if isinstance(own, list) else []})
+        return result
+    return []
+
+
+def _slideshow_call(art, new_api: str, legacy_api: str, **kwargs):
+    """Call the 2022+ slideshow command, or the older one if the TV rejects it."""
+    from samsungtvws.exceptions import ResponseError
+    try:
+        return getattr(art, new_api)(**kwargs)
+    except ResponseError:
+        return getattr(art, legacy_api)(**kwargs)
+
+
+def _read_slideshow(art):
+    """Return the slideshow status, or None if this TV doesn't report one."""
+    from samsungtvws.exceptions import ResponseError
+    try:
+        return _slideshow_call(art, 'get_slideshow_status', 'get_auto_rotation_status')
+    except ResponseError as e:
+        logger.warning('TV did not report slideshow status: %s', e)
+        return None
+
+
+def _write_slideshow(art, shuffle, display_timer):
+    """Change shuffle and/or display_timer, keeping whichever one is None.
+
+    One TV command sets duration, order and category together, and the library
+    defaults an omitted duration to 0 (slideshow off), so fill the gaps from the
+    TV's current status.
+    """
+    status = _read_slideshow(art)
+    current = normalize_slideshow(status)
+    if display_timer is None:
+        if 'display_timer' not in current:
+            raise RuntimeError('TV did not report its current display time')
+        display_timer = current['display_timer']
+    if shuffle is None:
+        shuffle = current.get('shuffle', False)
+    kwargs = {
+        'duration': 0 if str(display_timer) == 'off' else int(display_timer),
+        'type': bool(shuffle),
+    }
+    category_id = (status or {}).get('category_id')
+    if category_id:
+        kwargs['category_id'] = category_id
+    _slideshow_call(art, 'set_slideshow_status', 'set_auto_rotation_status', **kwargs)
+
+
+# A real 2024 Frame never answered a display request sent about 2 s after another
+# one, so leave this gap between them. The exact time it needs is a guess.
+_SHOW_GAP = 3
+# A display request normally answers in about a second; give up on a lost one early
+# enough to repeat it within the page's time limit.
+_SHOW_TIMEOUT = 8
+_last_shown: dict = {}   # TV address -> time.monotonic() of its last display request
+
+
+def _show_artwork(art, content_id):
+    """Display an artwork, first letting the TV settle after the previous one."""
+    wait = _last_shown.get(art.host, float('-inf')) + _SHOW_GAP - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    try:
+        art.select_image(content_id, show=True)
+    finally:
+        _last_shown[art.host] = time.monotonic()
+
+
+# How long to watch for the TV switching itself into Art Mode after a save.
+_ARTMODE_WATCH = 2
+
+
+@contextlib.contextmanager
+def _stay_out_of_art_mode(art, changes):
+    """Undo it if changing settings makes the TV turn Art Mode on by itself.
+
+    We never send an Art Mode command when saving, so a switch from off to on
+    during a save is the TV's own doing.
+    """
+    was_off = art.get_artmode() == 'off'
+    try:
+        yield
+    finally:
+        if was_off:
+            try:
+                deadline = time.monotonic() + _ARTMODE_WATCH
+                while art.get_artmode() != 'on':
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.25)
+                else:
+                    logger.warning('TV turned Art Mode on after saving %s; turning it off',
+                                   ', '.join(changes))
+                    art.set_artmode('off')
+            except Exception as e:
+                # The settings themselves were handled; don't report them as failed.
+                logger.warning('Could not restore Art Mode off: %s', e)
 
 
 def _err(msg: str, exc=None) -> dict:
@@ -185,6 +360,40 @@ _CONNECT_TIMEOUT = 90
 # Reduced socket timeout for normal API commands after the connection is
 # established.  Bug #5 fix: previously all ops used the full 90 s timeout.
 _OP_TIMEOUT = 20
+# The TV drops idle connections. Before reusing one that sat unused this long,
+# ping it and replace it unless the TV answers in time.
+_IDLE_CHECK_AFTER = 5
+_PING_TIMEOUT = 2
+
+
+def _connection_answers(art) -> bool:
+    """Ping the TV over art's WebSocket; False means the connection is unusable.
+
+    art.is_alive() can't tell: it stays True after the TV closes its end, and the
+    next command then fails with a parse error that doesn't look like a lost
+    connection.
+    """
+    from websocket import ABNF
+    ws = art.connection
+    timeout = ws.gettimeout()
+    try:
+        ws.settimeout(_PING_TIMEOUT)
+        ws.ping()
+        deadline = time.monotonic() + _PING_TIMEOUT
+        while time.monotonic() < deadline:
+            # Events the TV sent while we were idle are skipped: replies are
+            # matched by request ID, so nothing is waiting for them.
+            opcode, _ = ws.recv_data_frame(control_frame=True)
+            if opcode == ABNF.OPCODE_PONG:
+                ws.settimeout(timeout)
+                return True
+            if opcode == ABNF.OPCODE_CLOSE:
+                logger.info('TV closed the idle connection')
+                return False
+        logger.info('TV did not answer a ping')
+    except Exception as e:
+        logger.info('Idle connection is dead: %s', e or type(e).__name__)
+    return False
 
 
 class TVConnection:
@@ -193,10 +402,17 @@ class TVConnection:
     def __init__(self):
         self._art = None
         self._lock = threading.Lock()
+        self._last_used = 0.0
 
     # ------------------------------------------------------------------
-    def execute(self, ip: str, fn):
+    def execute(self, ip: str, fn, timeout: float = _OP_TIMEOUT + 5, retry: bool = True,
+                retry_deadline: bool = False):
         """Run fn(art) using the live connection, reconnecting once on failure.
+
+        Pass retry=False for non-idempotent calls (e.g. upload), where a
+        timed-out first attempt may still have reached the TV.
+        Pass retry_deadline=True to also retry when fn() ran out of time; use it
+        only with a short timeout, because it can hold the lock for twice as long.
 
         Bug #1 fix: _connect() was previously called OUTSIDE the try/except,
         so connection-phase failures (TV refuses handshake, pairing timeout)
@@ -205,17 +421,26 @@ class TVConnection:
         """
         with self._lock:
             for attempt in range(2):
+                out_of_time = False
                 try:
-                    if self._art is None or not self._art.is_alive():
+                    if self._art is None or not self._art.is_alive() or (
+                            time.monotonic() - self._last_used >= _IDLE_CHECK_AFTER
+                            and not _connection_answers(self._art)):
                         self._connect(ip)
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _ex:
-                        _fut = _ex.submit(fn, self._art)
-                        try:
-                            return _fut.result(timeout=_OP_TIMEOUT + 5)
-                        except concurrent.futures.TimeoutError:
-                            self._close_art()
-                            raise TimeoutError(
-                                f'TV did not respond within {_OP_TIMEOUT + 5}s')
+                    # Not a `with` block: its exit waits for the worker, which
+                    # would hold the lock past the deadline.
+                    _ex = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+                    _fut = _ex.submit(fn, self._art)
+                    try:
+                        result = _fut.result(timeout=timeout)
+                        self._last_used = time.monotonic()
+                        return result
+                    except concurrent.futures.TimeoutError:
+                        out_of_time = True
+                        self._close_art()
+                        raise TimeoutError(f'TV did not respond within {timeout}s')
+                    finally:
+                        _ex.shutdown(wait=False)
                 except Exception as e:
                     logger.warning('TV call failed (attempt %d): %s', attempt + 1, e)
                     self._close_art()
@@ -224,7 +449,8 @@ class TVConnection:
                         'unauthorized' not in type(e).__name__.lower()
                         and any(kw in err_str for kw in ('timeout', 'connection', 'channel', 'broken', 'pipe'))
                     )
-                    if attempt == 0 and retriable:
+                    if attempt == 0 and retry and (
+                            retriable or (out_of_time and retry_deadline)):
                         time.sleep(1.5)
                         continue
                     raise
@@ -420,17 +646,19 @@ def upload():
         img.save(temp_path, 'JPEG', quality=95, optimize=True)
 
         def do_upload(a):
-            # upload() transfers the full JPEG over a D2D socket; _CONNECT_TIMEOUT
-            # (90 s) is used as the D2D socket timeout, so large files are fine.
+            # upload() transfers the full JPEG over a D2D socket whose timeout is
+            # _CONNECT_TIMEOUT (90 s); the execute() deadline below matches it.
             content_id = a.upload(temp_path, matte=matte)
             if content_id and show_after:
                 try:
-                    a.select_image(content_id, show=True)
+                    _show_artwork(a, content_id)
                 except Exception:
                     pass  # display failure is non-fatal
             return content_id
 
-        content_id = get_tv_conn(ip).execute(ip, do_upload)
+        # retry=False: a timed-out upload may already be on the TV.
+        content_id = get_tv_conn(ip).execute(
+            ip, do_upload, timeout=_CONNECT_TIMEOUT + 5, retry=False)
         return jsonify({'success': True, 'content_id': content_id})
     except Exception as e:
         return jsonify(_err('Upload to TV failed', e)), 502
@@ -466,22 +694,20 @@ def artwork_thumbnails():
         if not validate_content_id(cid):
             return jsonify(_err(f'Invalid content_id: {cid}')), 400
 
-    def do_batch(a):
-        result = {}
-        for cid in id_list:
-            try:
-                raw = a.get_thumbnail(cid)   # single string -> bytearray | None
-                if raw:
-                    result[cid] = 'data:image/jpeg;base64,' + base64.b64encode(bytes(raw)).decode()
-            except Exception:
-                pass   # skip failed individual thumbnails
-        return result
-
     try:
-        thumbnails = get_tv_conn(ip).execute(ip, do_batch)
-        return jsonify({'success': True, 'thumbnails': thumbnails})
+        # get_thumbnail() gets no answer from 2024 Frames; the list call does.
+        files = get_tv_conn(ip).execute(
+            ip, lambda a: a.get_thumbnail_list(id_list), retry=False)
     except Exception as e:
         return jsonify(_err('Could not fetch thumbnails', e)), 502
+
+    # Files come back named "<content_id>.jpg".
+    thumbnails = {
+        os.path.splitext(name)[0]:
+            'data:image/jpeg;base64,' + base64.b64encode(bytes(data)).decode()
+        for name, data in files.items()
+    }
+    return jsonify({'success': True, 'thumbnails': thumbnails})
 
 
 @app.route('/api/select', methods=['POST'])
@@ -496,10 +722,49 @@ def select():
     if not validate_content_id(content_id):
         return jsonify(_err('Invalid content ID')), 400
     try:
-        get_tv_conn(ip).execute(ip, lambda a: a.select_image(content_id, show=True))
+        # Showing the same artwork twice is harmless, so repeat it if it gets lost.
+        get_tv_conn(ip).execute(ip, lambda a: _show_artwork(a, content_id),
+                                timeout=_SHOW_GAP + _SHOW_TIMEOUT, retry_deadline=True)
         return jsonify({'success': True})
     except Exception as e:
         return jsonify(_err('Could not select artwork', e)), 502
+
+
+@app.route('/api/artworks/delete', methods=['POST'])
+def delete_artworks():
+    data = request.get_json()
+    ip          = (data or {}).get('ip', '').strip()
+    content_ids = (data or {}).get('content_ids')
+    if not ip:
+        return jsonify(_err('IP address is required')), 400
+    if not validate_ip(ip):
+        return jsonify(_err('Invalid IP address')), 400
+    if not isinstance(content_ids, list) or not content_ids:
+        return jsonify(_err('No artworks selected')), 400
+    if not all(isinstance(c, str) and validate_content_id(c) for c in content_ids):
+        return jsonify(_err('Invalid content ID')), 400
+    content_ids = list(dict.fromkeys(content_ids))
+
+    from samsungtvws.exceptions import ResponseError
+
+    def do_delete(a):
+        try:
+            a.delete_list(content_ids)
+        except ResponseError as e:
+            # One artwork the TV won't delete can fail a batch that partly worked.
+            logger.warning('TV rejected part of a delete: %s', e)
+        # The list shows what was really deleted; the TV's reply may not.
+        left = {i.get('content_id') for i in a.available() or []}
+        return [c for c in content_ids if c in left]
+
+    try:
+        # retry=False: never re-send a delete the user confirmed once.
+        kept = get_tv_conn(ip).execute(
+            ip, do_delete, timeout=2 * _OP_TIMEOUT + 5, retry=False)
+    except Exception as e:
+        return jsonify(_err('Could not confirm the removal with the TV', e)), 502
+    deleted = [c for c in content_ids if c not in kept]
+    return jsonify({'success': True, 'deleted': deleted, 'kept': kept})
 
 
 @app.route('/api/artmode', methods=['POST'])
@@ -528,36 +793,12 @@ def get_artmode_settings():
     if not validate_ip(ip):
         return jsonify(_err('Invalid IP address')), 400
     try:
-        raw = get_tv_conn(ip).execute(ip, lambda a: a.get_artmode_settings())
+        def do_get(a):
+            settings = normalize_artmode_settings(a.get_artmode_settings())
+            settings.update(normalize_slideshow(_read_slideshow(a)))
+            return settings
 
-        # Normalise the response: the TV may return a dict with a JSON-encoded
-        # 'data' list, a plain list, or a flat dict.
-        settings = {}
-        if isinstance(raw, dict):
-            data_field = raw.get('data')
-            if isinstance(data_field, str):
-                try:
-                    data_list = json.loads(data_field)
-                    if isinstance(data_list, list):
-                        settings = {
-                            item['item']: item.get('value')
-                            for item in data_list
-                            if isinstance(item, dict) and 'item' in item
-                        }
-                except (json.JSONDecodeError, KeyError):
-                    pass
-            if not settings:
-                settings = {
-                    k: v for k, v in raw.items()
-                    if k not in ('event', 'request_id', 'id', 'data')
-                }
-        elif isinstance(raw, list):
-            settings = {
-                item['item']: item.get('value')
-                for item in raw
-                if isinstance(item, dict) and 'item' in item
-            }
-
+        settings = get_tv_conn(ip).execute(ip, do_get)
         return jsonify({'success': True, 'settings': settings})
     except Exception as e:
         return jsonify(_err('Could not fetch Art Mode settings', e)), 502
@@ -576,7 +817,7 @@ def get_mattes():
         return jsonify(_err('Invalid IP address')), 400
     try:
         result = get_tv_conn(ip).execute(ip, lambda a: a.get_matte_list())
-        return jsonify({'success': True, 'mattes': result})
+        return jsonify({'success': True, 'mattes': normalize_mattes(result)})
     except Exception as e:
         return jsonify(_err('Could not fetch matte list', e)), 502
 
@@ -598,6 +839,8 @@ def set_artmode_settings():
     if errors:
         return jsonify(_err('; '.join(errors))), 400
 
+    changes = sorted(settings)
+
     # These are sent via dedicated TV commands, not set_artmode_settings().
     # API insight from NickWaterton/samsung-tv-ws-api — see CREDITS.md.
     motion_timer       = settings.pop('motion_timer', None)
@@ -608,7 +851,7 @@ def set_artmode_settings():
     # The samsungtvws library does not expose a set_artmode_settings(); we must
     # call each setter individually.
     brightness = settings.pop('brightness', None)
-    color      = settings.pop('color', None)
+    color_temperature = settings.pop('color_temperature', None)
     shuffle    = settings.pop('shuffle', None)
     display_timer = settings.pop('display_timer', None)
 
@@ -616,17 +859,10 @@ def set_artmode_settings():
         def do_set(a):
             if brightness is not None:
                 a.set_brightness(int(brightness))
-            if color is not None:
-                a.set_color_temperature(color)
-            # set_slideshow_status handles both shuffle and display_timer together.
-            # duration=0 means off; type=True means shuffled.
+            if color_temperature is not None:
+                a.set_color_temperature(int(color_temperature))
             if shuffle is not None or display_timer is not None:
-                kwargs = {}
-                if display_timer is not None:
-                    kwargs['duration'] = int(display_timer)
-                if shuffle is not None:
-                    kwargs['type'] = bool(shuffle)
-                a.set_slideshow_status(**kwargs)
+                _write_slideshow(a, shuffle, display_timer)
             if motion_timer is not None:
                 a.set_motion_timer(str(motion_timer))
             if motion_sensitivity is not None:
@@ -634,7 +870,11 @@ def set_artmode_settings():
             if brightness_sensor is not None:
                 a.set_brightness_sensor_setting(brightness_sensor)
 
-        get_tv_conn(ip).execute(ip, do_set)
+        def save(a):
+            with _stay_out_of_art_mode(a, changes):
+                do_set(a)
+
+        get_tv_conn(ip).execute(ip, save)
         return jsonify({'success': True})
     except Exception as e:
         return jsonify(_err('Could not save Art Mode settings', e)), 502

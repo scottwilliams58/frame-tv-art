@@ -5,8 +5,7 @@ let tvIp = '';
 let flipX = 1, flipY = 1;
 let _cropObjectUrl = null;   // Bug #7: track so we can revoke on image change
 let bulkMode = false;
-let bulkQueue = []; // [{file, thumbUrl, name, status}]
-let colorTemp = 'natural';
+let bulkQueue = []; // [{file, thumbUrl, name, ratio, status}]
 
 /* ── Boot ── */
 document.addEventListener('DOMContentLoaded', () => lucide.createIcons());
@@ -28,7 +27,6 @@ const bulkItemsEl     = document.getElementById('bulkItems');
 const bulkCountEl     = document.getElementById('bulkCount');
 
 const tvIpInput    = document.getElementById('tvIp');
-const tvIpPrefix   = document.getElementById('tvIpPrefix');
 const connectBtn   = document.getElementById('connectBtn');
 const statusChip   = document.getElementById('statusChip');
 const statusDot    = document.getElementById('statusDot');
@@ -52,6 +50,17 @@ const resultErrorText = document.getElementById('resultErrorText');
 const cardArtworks    = document.getElementById('cardArtworks');
 const artworksGrid    = document.getElementById('artworksGrid');
 const refreshArtworks = document.getElementById('refreshArtworks');
+const selectArtworks  = document.getElementById('selectArtworks');
+const artworksBar     = document.getElementById('artworksBar');
+const artworksCount   = document.getElementById('artworksCount');
+const cancelSelect    = document.getElementById('cancelSelect');
+const removeArtworks  = document.getElementById('removeArtworks');
+const artworksError   = document.getElementById('artworksError');
+const removeDialog    = document.getElementById('removeDialog');
+const removeTitle     = document.getElementById('removeTitle');
+const removeThumbs    = document.getElementById('removeThumbs');
+const removeCancel    = document.getElementById('removeCancel');
+const removeConfirm   = document.getElementById('removeConfirm');
 
 // Art Mode tab
 const amNotConnected  = document.getElementById('amNotConnected');
@@ -67,7 +76,8 @@ const displayTimer    = document.getElementById('displayTimer');
 const brightnessSlider= document.getElementById('brightnessSlider');
 const brightnessVal   = document.getElementById('brightnessVal');
 const brightnessSnsr  = document.getElementById('brightnessSensorSwitch');
-const colorTempGroup  = document.getElementById('colorTempGroup');
+const colorTempSlider = document.getElementById('colorTempSlider');
+const colorTempVal    = document.getElementById('colorTempVal');
 const motionTimer     = document.getElementById('motionTimer');
 const motionSensGroup = document.getElementById('motionSensGroup');
 const fetchSettingsBtn= document.getElementById('fetchSettings');
@@ -93,9 +103,18 @@ function showToast(msg, type = 'info') {
 // 500).  Now: Content-Type only when sending a body; throw a readable error
 // when the response isn't JSON so callers show something meaningful.
 // Bug #16 fix: don't send Content-Type header on GET requests (no body).
-async function api(endpoint, method = 'GET', body = null) {
+// Uploads pass UPLOAD_TIMEOUT_MS: the server allows up to 95 s for the D2D transfer.
+const UPLOAD_TIMEOUT_MS = 100000;
+// Connecting can wait on the TV's pairing prompt: the server allows 90 s for it,
+// retries once, and adds up to 35 s of other calls.
+const CONNECT_TIMEOUT_MS = 225000;
+const PAIRING_HINT_MS = 5000;
+// Removing allows 45 s on the server, and can wait for a call already running.
+const DELETE_TIMEOUT_MS = 75000;
+
+async function api(endpoint, method = 'GET', body = null, timeoutMs = 25000) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 25000);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const opts = { method, signal: ctrl.signal };
   if (body !== null) {
     opts.headers = { 'Content-Type': 'application/json' };
@@ -128,32 +147,22 @@ async function loadMattes() {
     const data = await api(`/api/mattes?ip=${encodeURIComponent(tvIp)}`);
     if (!data.success || !Array.isArray(data.mattes) || !data.mattes.length) return;
 
-    // Flatten: the TV may return [{matte_type, color:[...]}] or a flat list
-    const options = [{ value: 'none', label: 'None (full bleed)' }];
-    data.mattes.forEach(m => {
-      if (typeof m === 'string') {
-        options.push({ value: m, label: formatMatteName(m) });
-      } else if (m && typeof m === 'object') {
-        const type = m.matte_type || m.type || m.id || '';
-        const colors = Array.isArray(m.color) ? m.color : [];
-        if (colors.length) {
-          colors.forEach(c => {
-            const val = `${type}_${c}`;
-            options.push({ value: val, label: `${formatMatteName(type)} — ${formatMatteName(c)}` });
-          });
-        } else if (type) {
-          options.push({ value: type, label: formatMatteName(type) });
-        }
-      }
-    });
-
     const prev = matteSelect.value;
     matteSelect.innerHTML = '';
-    options.forEach(({ value, label }) => {
-      const opt = document.createElement('option');
-      opt.value = value;
-      opt.textContent = label;
-      matteSelect.appendChild(opt);
+    matteSelect.appendChild(new Option('None (full bleed)', 'none'));
+    // A matte ID is "<type>_<color>"
+    data.mattes.forEach(({ matte_type: type, color: colors }) => {
+      if (!colors.length) {
+        matteSelect.appendChild(new Option(formatMatteName(type), type));
+        return;
+      }
+      const group = document.createElement('optgroup');
+      group.label = formatMatteName(type);
+      colors.forEach(c => {
+        const label = `${formatMatteName(type)} — ${formatMatteName(c)}`;
+        group.appendChild(new Option(label, `${type}_${c}`));
+      });
+      matteSelect.appendChild(group);
     });
     // Restore previous selection if still valid
     if ([...matteSelect.options].some(o => o.value === prev)) matteSelect.value = prev;
@@ -260,6 +269,7 @@ function initCropper() {
     restore: false, guides: true, center: true,
     highlight: true, cropBoxMovable: true, cropBoxResizable: true,
     toggleDragModeOnDblclick: false, background: false,
+    checkOrientation: false,   // browsers apply EXIF rotation; Cropper's own lookup is blocked by our CSP
   });
 }
 
@@ -313,7 +323,7 @@ async function addToBulkQueue(files) {
   const ratio = getSelectedRatio();
   for (const file of files) {
     const thumbUrl = await generateThumb(file, ratio);
-    bulkQueue.push({ file, thumbUrl, name: file.name, status: 'pending' });
+    bulkQueue.push({ file, thumbUrl, name: file.name, ratio, status: 'pending' });
   }
   renderBulkQueue();
   if (bulkQueue.length) bulkQueueEl.style.display = 'flex';
@@ -412,7 +422,11 @@ async function generateThumb(file, ratio) {
   });
 }
 
-async function autoCropToDataURL(file, ratio, w, h) {
+// Crops to `ratio` and scales to the largest size that fits maxW × maxH, the same
+// output size Cropper.js gives a single upload.
+async function autoCropToDataURL(file, ratio, maxW, maxH) {
+  const w = Math.round(Math.min(maxW, maxH * ratio));
+  const h = Math.round(Math.min(maxH, maxW / ratio));
   return new Promise(resolve => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -443,7 +457,6 @@ async function uploadBulk() {
   const matte = matteSelect.value;
   const show  = showAfter.checked;
   const [w, h] = resolutionSelect.value.split(',').map(Number);
-  const ratio  = getSelectedRatio();
 
   uploadBulkBtn.disabled = true;
   let successCount = 0;
@@ -462,7 +475,7 @@ async function uploadBulk() {
     item.status = 'uploading';
     renderBulkQueue();
 
-    const dataURL = await autoCropToDataURL(item.file, ratio, w, h);
+    const dataURL = await autoCropToDataURL(item.file, item.ratio, w, h);
     if (!dataURL) { item.status = 'error'; renderBulkQueue(); continue; }
 
     try {
@@ -471,7 +484,7 @@ async function uploadBulk() {
       const data = await api('/api/upload', 'POST', {
         ip: tvIp, image: dataURL, matte,
         show: show && i === lastPendingIdx,
-      });
+      }, UPLOAD_TIMEOUT_MS);
       item.status = data.success ? 'done' : 'error';
       if (data.success) successCount++;
     } catch { item.status = 'error'; }
@@ -512,38 +525,32 @@ document.getElementById('mainTabs').addEventListener('click', (e) => {
 connectBtn.addEventListener('click', connectToTV);
 tvIpInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') connectToTV(); });
 
-// Restore prefix and last octet from localStorage
-(function restoreIpFromStorage() {
-  try {
-    const saved = localStorage.getItem('tvIp');
-    if (saved) {
-      const parts = saved.split('.');
-      if (parts.length === 4) {
-        const prefix = parts.slice(0, 3).join('.');
-        tvIpPrefix.textContent = prefix + '.';
-        tvIpInput.value = parts[3];
-        return;
-      }
-    }
-    const savedPrefix = localStorage.getItem('tvIpPrefix');
-    if (savedPrefix) tvIpPrefix.textContent = savedPrefix;
-  } catch (_) {}
-})();
+// Restore the last address used. 'tvIpPrefix' was saved by older versions.
+try {
+  const saved = localStorage.getItem('tvIp') || localStorage.getItem('tvIpPrefix');
+  if (saved) tvIpInput.value = saved;
+} catch (_) {}
 
 async function connectToTV() {
-  const prefix = (tvIpPrefix.textContent || '').replace(/\.+$/, '');
-  const lastOctet = tvIpInput.value.trim();
-  const ip = lastOctet ? prefix + '.' + lastOctet : prefix;
-  // Persist the prefix across sessions
-  try { localStorage.setItem('tvIpPrefix', prefix + '.'); } catch (_) {}
-  if (!ip) { showToast('Enter the TV IP address first.', 'error'); return; }
+  const ip = tvIpInput.value.trim();
+  if (!ip || ip.endsWith('.')) { showToast('Enter the full TV IP address first.', 'error'); return; }
+  try { localStorage.setItem('tvIp', ip); } catch (_) {}
   // Bug #13 fix: don't update tvIp until the connection succeeds — a failed
   // reconnect attempt was leaving tvIp pointing at the new (unreachable) IP.
   setConnectingState();
 
+  const hintTimer = setTimeout(() => {
+    statusText.textContent = 'Waiting for the TV… If it shows a connection request, accept it.';
+  }, PAIRING_HINT_MS);
+
   let data;
-  try { data = await api('/api/connect', 'POST', { ip }); }
-  catch (err) { setErrorState('Network error — is the app server running?'); return; }
+  try { data = await api('/api/connect', 'POST', { ip }, CONNECT_TIMEOUT_MS); }
+  catch (err) {
+    setErrorState(err.name === 'AbortError'
+      ? 'The TV did not answer in time. Check it is on, then retry.'
+      : 'Network error — is the app server running?');
+    return;
+  } finally { clearTimeout(hintTimer); }
 
   if (!data.success) {
     // Bug #8 fix: server now returns data.pairing = true for auth/pairing failures
@@ -588,8 +595,10 @@ function setConnectedState(data, ip) {
       artModeBadge.textContent = data.artmode === 'on' ? 'On' : 'Off';
       artModeBadge.className = 'artmode-badge artmode-badge--' + data.artmode;
     }
-    loadArtworks();
+    touchedSettings.clear();
+    loadSettings();
     loadMattes();
+    loadArtworks();
   }
 
   // Show correct send button based on current mode
@@ -641,39 +650,78 @@ async function setArtMode(mode) {
   } catch { showToast('Request failed.', 'error'); }
 }
 
+/* Settings the user changed since the last load or save. Save sends only these,
+   so it can never overwrite a TV setting with this page's defaults. */
+const touchedSettings = new Set();
+
 /* Shuffle switch */
 shuffleSwitch.addEventListener('click', () => {
   const on = shuffleSwitch.getAttribute('aria-checked') !== 'true';
   shuffleSwitch.setAttribute('aria-checked', on ? 'true' : 'false');
+  touchedSettings.add('shuffle');
 });
+
+displayTimer.addEventListener('change', () => touchedSettings.add('display_timer'));
+motionTimer.addEventListener('change', () => touchedSettings.add('motion_timer'));
 
 /* Brightness slider */
 brightnessSlider.addEventListener('input', () => {
   brightnessVal.textContent = brightnessSlider.value;
+  touchedSettings.add('brightness');
 });
 
 /* Color temperature */
-colorTempGroup.addEventListener('click', (e) => {
-  const btn = e.target.closest('.btn-ratio');
-  if (!btn) return;
-  colorTempGroup.querySelectorAll('.btn-ratio').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  colorTemp = btn.dataset.colortemp;
+colorTempSlider.addEventListener('input', () => {
+  colorTempVal.textContent = colorTempSlider.value;
+  touchedSettings.add('color_temperature');
 });
 
 /* Auto brightness sensor switch */
 brightnessSnsr.addEventListener('click', () => {
   const on = brightnessSnsr.getAttribute('aria-checked') !== 'true';
   brightnessSnsr.setAttribute('aria-checked', on ? 'true' : 'false');
+  touchedSettings.add('brightness_sensor');
 });
 
 /* Motion sensitivity */
 motionSensGroup.addEventListener('click', (e) => {
   const btn = e.target.closest('.btn-ratio');
   if (!btn) return;
-  motionSensGroup.querySelectorAll('.btn-ratio').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
+  selectMotionSensitivity(btn.dataset.sens);
+  touchedSettings.add('motion_sensitivity');
 });
+
+function selectMotionSensitivity(value) {
+  motionSensGroup.querySelectorAll('.btn-ratio').forEach(b =>
+    b.classList.toggle('active', b.dataset.sens === String(value)));
+}
+
+const isOn = v => v === true || v === 'true' || v === 'on';
+
+// How to show each TV setting on the page
+const settingControls = {
+  brightness:         v => { brightnessSlider.value = v; brightnessVal.textContent = v; },
+  color_temperature:  v => { colorTempSlider.value = v; colorTempVal.textContent = v; },
+  shuffle:            v => shuffleSwitch.setAttribute('aria-checked', String(isOn(v))),
+  display_timer:      v => { displayTimer.value = v; },
+  motion_timer:       v => { motionTimer.value = v; },
+  motion_sensitivity: v => selectMotionSensitivity(v),
+  brightness_sensor:  v => brightnessSnsr.setAttribute('aria-checked', String(isOn(v))),
+};
+
+/* Read the TV's settings into the page. Returns an error message, or null. */
+async function loadSettings() {
+  try {
+    const data = await api(`/api/artmode/settings?ip=${encodeURIComponent(tvIp)}`);
+    if (!data.success) return data.error || 'Could not fetch settings.';
+    Object.entries(settingControls).forEach(([name, show]) => {
+      const value = data.settings[name];
+      // Leave anything the user changed while this was loading
+      if (value !== undefined && value !== null && !touchedSettings.has(name)) show(value);
+    });
+    return null;
+  } catch { return 'Request failed.'; }
+}
 
 /* Fetch settings from TV */
 fetchSettingsBtn.addEventListener('click', async () => {
@@ -684,54 +732,20 @@ fetchSettingsBtn.addEventListener('click', async () => {
   fetchSettingsBtn.innerHTML = '<i data-lucide="loader-2"></i> Fetching…';
   lucide.createIcons();
 
-  try {
-    const data = await api(`/api/artmode/settings?ip=${encodeURIComponent(tvIp)}`);
-    fetchSettingsBtn.disabled = false;
-    fetchSettingsBtn.innerHTML = '<i data-lucide="download"></i> Fetch from TV';
-    lucide.createIcons();
+  touchedSettings.clear();
+  const error = await loadSettings();
 
-    if (!data.success) {
-      amErrorText.textContent = data.error || 'Could not fetch settings.';
-      amError.style.display = 'flex';
-      return;
-    }
-
-    const s = data.settings || {};
-    if (s.brightness !== undefined) { brightnessSlider.value = s.brightness; brightnessVal.textContent = s.brightness; }
-    if (s.shuffle    !== undefined) {
-      const on = s.shuffle === true || s.shuffle === 'true' || s.shuffle === 'on';
-      shuffleSwitch.setAttribute('aria-checked', on ? 'true' : 'false');
-    }
-    if (s.display_timer !== undefined) displayTimer.value = s.display_timer;
-    if (s.color         !== undefined) {
-      colorTempGroup.querySelectorAll('.btn-ratio').forEach(b => b.classList.remove('active'));
-      const btn = colorTempGroup.querySelector(`[data-colortemp="${s.color}"]`);
-      if (btn) btn.classList.add('active');
-      colorTemp = s.color;
-    }
-    if (s.motion_timer !== undefined) {
-      motionTimer.value = s.motion_timer;
-    }
-    if (s.motion_sensitivity !== undefined) {
-      motionSensGroup.querySelectorAll('.btn-ratio').forEach(b => b.classList.remove('active'));
-      const sensBtn = motionSensGroup.querySelector(`[data-sens="${s.motion_sensitivity}"]`);
-      if (sensBtn) sensBtn.classList.add('active');
-    }
-    if (s.brightness_sensor !== undefined) {
-      const on = s.brightness_sensor === true || s.brightness_sensor === 'true' || s.brightness_sensor === 'on';
-      brightnessSnsr.setAttribute('aria-checked', on ? 'true' : 'false');
-    }
-
-    amSuccessText.textContent = 'Settings loaded from TV.';
-    amSuccess.style.display = 'flex';
-    setTimeout(() => amSuccess.style.display = 'none', 3000);
-  } catch {
-    fetchSettingsBtn.disabled = false;
-    fetchSettingsBtn.innerHTML = '<i data-lucide="download"></i> Fetch from TV';
-    lucide.createIcons();
-    amErrorText.textContent = 'Request failed.';
+  fetchSettingsBtn.disabled = false;
+  fetchSettingsBtn.innerHTML = '<i data-lucide="download"></i> Fetch from TV';
+  lucide.createIcons();
+  if (error) {
+    amErrorText.textContent = error;
     amError.style.display = 'flex';
+    return;
   }
+  amSuccessText.textContent = 'Settings loaded from TV.';
+  amSuccess.style.display = 'flex';
+  setTimeout(() => amSuccess.style.display = 'none', 3000);
 });
 
 /* Save settings to TV */
@@ -739,17 +753,22 @@ saveSettingsBtn.addEventListener('click', async () => {
   if (!tvConnected) { showToast('Connect to the TV first.', 'error'); return; }
   amSuccess.style.display = 'none';
   amError.style.display = 'none';
+  if (!touchedSettings.size) { showToast('No changes to save.'); return; }
   saveSettingsBtn.disabled = true;
 
-  const settings = {
+  const current = {
     brightness:         parseInt(brightnessSlider.value),
     shuffle:            shuffleSwitch.getAttribute('aria-checked') === 'true',
-    display_timer:      parseInt(displayTimer.value),
-    color:              colorTemp,
+    display_timer:      displayTimer.value,
+    color_temperature:  parseInt(colorTempSlider.value),
     motion_timer:       motionTimer.value,
     motion_sensitivity: motionSensGroup.querySelector('.btn-ratio.active')?.dataset?.sens ?? '2',
     brightness_sensor:  brightnessSnsr.getAttribute('aria-checked') === 'true',
   };
+  const sent = [...touchedSettings];
+  const settings = Object.fromEntries(sent.map(name => [name, current[name]]));
+  touchedSettings.clear();   // edits made while saving count as new changes
+  const markUnsaved = () => sent.forEach(name => touchedSettings.add(name));
 
   try {
     const data = await api('/api/artmode/settings', 'POST', { ip: tvIp, settings });
@@ -760,10 +779,12 @@ saveSettingsBtn.addEventListener('click', async () => {
       showToast('Art Mode settings saved!', 'success');
       setTimeout(() => amSuccess.style.display = 'none', 3000);
     } else {
+      markUnsaved();
       amErrorText.textContent = data.error || 'Could not save settings.';
       amError.style.display = 'flex';
     }
   } catch {
+    markUnsaved();
     saveSettingsBtn.disabled = false;
     amErrorText.textContent = 'Request failed.';
     amError.style.display = 'flex';
@@ -803,7 +824,7 @@ async function uploadToTV() {
   setProgress(55, 'Uploading to Frame TV… (this may take 20–40 s)');
   let data;
   try {
-    data = await api('/api/upload', 'POST', { ip: tvIp, image: dataURL, matte, show });
+    data = await api('/api/upload', 'POST', { ip: tvIp, image: dataURL, matte, show }, UPLOAD_TIMEOUT_MS);
   } catch (e) {
     showProgress(false); uploadBtn.disabled = false;
     showResult('error', 'Network error: ' + e.message); return;
@@ -836,10 +857,64 @@ function showResult(type, msg) {
 /* ════════════════════════════════════════
    MY ARTWORKS
    ════════════════════════════════════════ */
-refreshArtworks.addEventListener('click', loadArtworks);
+refreshArtworks.addEventListener('click', () => {
+  artworksError.hidden = true;
+  loadArtworks();
+});
+
+/* Thumbnails load as artworks scroll into view. Batches are small because the
+   TV handles one request at a time, so a long batch would block a tap. */
+const THUMB_BATCH = 4;
+let thumbObserver = null;
+
+function watchThumbnails() {
+  if (thumbObserver) thumbObserver.disconnect();
+  const queue = [];
+  let loading = false;
+  const observer = new IntersectionObserver(entries => {
+    entries.filter(e => e.isIntersecting).forEach(e => {
+      observer.unobserve(e.target);
+      queue.push(e.target);
+    });
+    loadNext();
+  }, { rootMargin: '200px' });
+  thumbObserver = observer;
+
+  async function loadNext() {
+    if (loading) return;
+    loading = true;
+    // Stop when the list was reloaded or the TV disconnected
+    while (queue.length && observer === thumbObserver && tvConnected) {
+      const batch = queue.splice(0, THUMB_BATCH).filter(el => el.isConnected);
+      if (!batch.length) continue;   // removed from the TV while waiting
+      const ids = batch.map(el => el.dataset.artId).join(',');
+      try {
+        const data = await api(
+          `/api/artworks/thumbnails?ip=${encodeURIComponent(tvIp)}&ids=${encodeURIComponent(ids)}`
+        );
+        batch.forEach(el => showThumbnail(el, data.thumbnails?.[el.dataset.artId]));
+      } catch { /* thumbnails are optional; keep the placeholder icon */ }
+    }
+    loading = false;
+  }
+
+  artworksGrid.querySelectorAll('.artwork-item').forEach(el => {
+    if (el.dataset.artId) observer.observe(el);
+  });
+}
+
+function showThumbnail(el, url) {
+  if (!url) return;
+  const img = document.createElement('img');
+  img.src = url;
+  img.alt = '';
+  img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:3px;';
+  el.querySelector('.artwork-thumb').replaceChildren(img);
+}
 
 async function loadArtworks() {
   if (!tvConnected) return;
+  setSelectMode(false);
   artworksGrid.innerHTML = '<span class="muted">Loading…</span>';
   try {
     const data = await api(`/api/artworks?ip=${encodeURIComponent(tvIp)}`);
@@ -852,7 +927,10 @@ async function loadArtworks() {
       artworksGrid.appendChild(errSpan);
       return;
     }
-    const list = data.artworks || [];
+    // The TV lists an artwork once per category it is in; show each one once.
+    const seen = new Set();
+    const list = (data.artworks || []).filter(({ content_id: id }) =>
+      !id || (!seen.has(id) && seen.add(id)));
     if (!list.length) { artworksGrid.innerHTML = '<span class="muted">No uploaded artworks found.</span>'; return; }
     artworksGrid.innerHTML = '';
     list.forEach(item => {
@@ -867,7 +945,6 @@ async function loadArtworks() {
       thumb.className = 'artwork-thumb';
       const icon = document.createElement('i');
       icon.setAttribute('data-lucide', 'image');
-      icon.style.cssText = 'width:18px;height:18px;opacity:.4';
       thumb.appendChild(icon);
 
       const label = document.createElement('span');
@@ -875,42 +952,141 @@ async function loadArtworks() {
 
       div.appendChild(thumb);
       div.appendChild(label);
-      div.addEventListener('click', () => selectArtwork(id));
+      div.addEventListener('click', () => selecting ? toggleSelected(id) : selectArtwork(id));
+      div.addEventListener('keydown', e => {
+        if (selecting && (e.key === ' ' || e.key === 'Enter')) {
+          e.preventDefault();
+          toggleSelected(id);
+        }
+      });
       artworksGrid.appendChild(div);
     });
     lucide.createIcons();
 
-    // Lazily fetch thumbnails — grid is already usable while this loads
-    const thumbIds = list.map(item => item.content_id || item.id || '').filter(Boolean).slice(0, 12);
-    if (thumbIds.length) {
-      try {
-        const td = await api(
-          `/api/artworks/thumbnails?ip=${encodeURIComponent(tvIp)}&ids=${encodeURIComponent(thumbIds.join(','))}`
-        );
-        if (td.success && td.thumbnails) {
-          Object.entries(td.thumbnails).forEach(([cid, url]) => {
-            const el = artworksGrid.querySelector(`[data-art-id="${CSS.escape(cid)}"]`);
-            if (!el) return;
-            const thumb = el.querySelector('.artwork-thumb');
-            if (!thumb) return;
-            thumb.innerHTML = '';
-            const img = document.createElement('img');
-            img.src = url;
-            img.alt = '';
-            img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:3px;';
-            thumb.appendChild(img);
-          });
-        }
-      } catch { /* thumbnails are optional — silently ignore */ }
-    }
+    watchThumbnails();
   } catch { artworksGrid.innerHTML = '<span class="muted">Failed to load.</span>'; }
 }
 
+// The TV can miss a display request that comes too soon after another, so send one
+// at a time. If the user picks several, only the latest is sent next.
+// The server may wait, time out and retry once: allow for both attempts.
+const SELECT_TIMEOUT_MS = 40000;
+let showingArtwork = false;
+let nextArtwork = null;
+
 async function selectArtwork(contentId) {
   if (!tvConnected) return;
+  nextArtwork = contentId;
+  showToast('Sending artwork to the TV…');
+  if (showingArtwork) return;
+  showingArtwork = true;
+  while (nextArtwork && tvConnected) {
+    const id = nextArtwork;
+    nextArtwork = null;
+    let message = 'Displaying artwork on TV.', type = 'success';
+    try {
+      const data = await api('/api/select', 'POST', { ip: tvIp, content_id: id }, SELECT_TIMEOUT_MS);
+      if (!data.success) { message = data.error || 'Could not select artwork.'; type = 'error'; }
+    } catch { message = 'Request failed.'; type = 'error'; }
+    if (!nextArtwork) showToast(message, type);
+  }
+  nextArtwork = null;
+  showingArtwork = false;
+}
+
+/* ── Removing artworks ── */
+let selecting = false;
+let removing = false;
+const selectedIds = new Set();
+
+const plural = n => `${n} artwork${n === 1 ? '' : 's'}`;
+// Samsung's own art has "SAM-" IDs; only the user's uploads can be removed here.
+const canRemove = el => !el.dataset.artId.startsWith('SAM-');
+const artworkTiles = () => [...artworksGrid.querySelectorAll('.artwork-item')].filter(el => el.dataset.artId);
+
+function setSelectMode(on) {
+  selecting = on;
+  selectedIds.clear();
+  if (!on && removeDialog.open) removeDialog.close();
+  artworksBar.hidden = !on;
+  selectArtworks.hidden = on;
+  artworkTiles().forEach(el => {
+    el.classList.toggle('artwork-item--locked', on && !canRemove(el));
+    if (on && canRemove(el)) {
+      el.setAttribute('role', 'checkbox');
+      el.setAttribute('aria-label', `Artwork ${el.dataset.artId}`);
+      el.tabIndex = 0;
+    } else {
+      ['role', 'aria-label', 'aria-checked', 'tabindex'].forEach(a => el.removeAttribute(a));
+    }
+  });
+  showSelection();
+}
+
+function showSelection() {
+  const n = selectedIds.size;
+  artworksCount.textContent = removing ? `Removing ${plural(n)}…`
+    : n ? `${n} selected` : 'Click the artworks to remove';
+  removeArtworks.disabled = removing || !n;
+  cancelSelect.disabled = refreshArtworks.disabled = removing;
+  if (selecting) artworkTiles().filter(canRemove).forEach(el =>
+    el.setAttribute('aria-checked', String(selectedIds.has(el.dataset.artId))));
+}
+
+function toggleSelected(id) {
+  if (removing || !id) return;
+  if (id.startsWith('SAM-')) { showToast("This is Samsung's art, so it can't be removed here."); return; }
+  if (!selectedIds.delete(id)) selectedIds.add(id);
+  showSelection();
+}
+
+selectArtworks.addEventListener('click', () => {
+  if (!artworkTiles().some(canRemove)) { showToast('There are no uploaded artworks to remove.'); return; }
+  artworksError.hidden = true;
+  setSelectMode(true);
+});
+cancelSelect.addEventListener('click', () => setSelectMode(false));
+
+removeArtworks.addEventListener('click', () => {
+  removeTitle.textContent = `Remove ${plural(selectedIds.size)} from your TV?`;
+  removeThumbs.replaceChildren(...[...selectedIds].map(id =>
+    artworkTiles().find(el => el.dataset.artId === id).querySelector('.artwork-thumb').cloneNode(true)));
+  removeDialog.showModal();
+});
+removeCancel.addEventListener('click', () => removeDialog.close());
+removeConfirm.addEventListener('click', () => {
+  removeDialog.close();
+  removeSelected();
+});
+
+async function removeSelected() {
+  if (removing || !selectedIds.size) return;
+  const ids = [...selectedIds];
+  removing = true;
+  showSelection();
+  let data;
   try {
-    const data = await api('/api/select', 'POST', { ip: tvIp, content_id: contentId });
-    showToast(data.success ? 'Displaying artwork on TV.' : (data.error || 'Could not select artwork.'),
-              data.success ? 'success' : 'error');
-  } catch { showToast('Request failed.', 'error'); }
+    data = await api('/api/artworks/delete', 'POST', { ip: tvIp, content_ids: ids }, DELETE_TIMEOUT_MS);
+  } catch { data = { success: false, error: 'Could not confirm the removal with the TV' }; }
+  removing = false;
+  setSelectMode(false);
+
+  if (!data.success) {
+    showArtworksError(`${data.error}. Some artworks may already be gone, so the list was refreshed.`);
+    loadArtworks();
+    return;
+  }
+  artworkTiles().filter(el => data.deleted.includes(el.dataset.artId)).forEach(el => el.remove());
+  if (!artworksGrid.children.length) {
+    artworksGrid.innerHTML = '<span class="muted">No uploaded artworks found.</span>';
+  }
+  if (data.deleted.length) showToast(`Removed ${plural(data.deleted.length)} from the TV.`, 'success');
+  if (data.kept.length) {
+    showArtworksError(`The TV didn't remove ${plural(data.kept.length)}. Refresh the list and try again.`);
+  }
+}
+
+function showArtworksError(msg) {
+  artworksError.textContent = msg;
+  artworksError.hidden = false;
 }

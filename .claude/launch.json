@@ -4,7 +4,7 @@
     {
       "name": "frame-tv-art",
       "runtimeExecutable": "/bin/bash",
-      "runtimeArgs": ["/Users/scottwilliams/Documents/ClaudeCode/_projects/active-projects/frame-tv-art/run.sh"],
+      "runtimeArgs": ["run.sh"],
       "port": 5001
     }
   ]

@@ -1,323 +1,80 @@
-# Codebase Concerns
+# Concerns
 
-Technical debt, potential bugs, security issues, performance concerns, and fragile areas in `frame-tv-art`.
+_Checked against the code on 2026-12-31 (`b73a59b`). For bugs already fixed, see `BUG_BASH.md`._
 
----
+## Open
 
-## RESOLVED
+### Medium
 
-### Repeated Pairing Dialogs
+**1. The page can say an upload is showing when it isn't.**
+`do_upload()` in `/api/upload` ignores a failed `select_image()`, and the reply doesn't mention it. The page then marks the picture as on the TV. Fix: log the failure and return whether the picture was shown.
 
-**Resolved by:** Introduction of the persistent `TVConnection` class, which replaced the former `get_art()` / `with_retry()` pattern. A single WebSocket connection per TV IP is now cached and reused across requests, so the pairing handshake is not re-triggered on every API call.
+**2. One token file is shared by every TV.**
+`TOKEN_FILE` doesn't depend on the address, but the page offers "Use a different TV". A second TV may reject the first one's token, and `_connect()` then deletes it, so switching back could ask to pair again. Read from the code, not seen on real TVs. Fix: one token file per TV.
 
----
+**3. Nothing protects the server if it is opened to the network.**
+There is no sign-in or rate limit, and removal is permanent. This is fine on the default `127.0.0.1`. With `FRAME_TV_HOST=0.0.0.0`, anyone on the network can control the TV and delete art.
 
-## 1. Race Condition: Shared Temp File — CRITICAL
+**4. Main page logic and pairing have no automated tests.**
+See "Not covered" in `TESTING.md`.
 
-**File:** `app.py:271`
-**Severity:** Critical (data corruption under concurrent use)
+### Low
 
-The upload route writes all incoming images to a single hardcoded filename **outside** the `TVConnection.execute()` lock:
+**5. Requests from other websites are blocked only indirectly.**
+There are no CSRF tokens. POST routes accept only JSON, which browsers won't send across sites without permission the app never gives. The `Host` header isn't checked, so DNS rebinding remains possible in theory.
 
-```python
-temp_path = os.path.join(UPLOAD_FOLDER, 'upload_temp.jpg')
-img.save(temp_path, 'JPEG', quality=95, optimize=True)
-```
+**6. Some bad requests get an HTML error page.**
+A JSON body that isn't an object, or an `ip` that isn't text, causes a 500. A non-JSON POST gets 415. The app's own page never sends these.
 
-Flask runs with `threaded=True` (`app.py` line 439). If two upload requests arrive simultaneously (even to the same TV IP), Thread A saves its file, Thread B overwrites `upload_temp.jpg` before Thread A's lock-protected upload reads it. Thread A then uploads Thread B's image to the TV. The `finally` block may also delete the file before the other thread has finished using it.
+**7. The TV lock is held during waits.**
+Pairing (up to 90 s), the 1.5 s retry pause, the 3 s display gap and the Art Mode watch all hold up other calls to that TV. This is acceptable for one user, and partly intended, since the TV handles one request at a time.
 
-**Fix:** Use `tempfile.mkstemp()` or embed a UUID in the filename so each request gets a unique path.
+**8. A timed-out call keeps running.**
+`execute()` stops waiting and closes the socket, but the worker thread can't be cancelled.
 
----
+**9. `Launch Frame TV Art.command` force-quits whatever is on port 5001.**
+It uses `kill -9` without checking what the program is, and it can cut off an upload. `Frame TV Art.app` opens the running copy instead.
 
-## 2. No Rate Limiting on Any Endpoint
+**10. "Could not connect to TV" covers two problems.**
+`/api/connect` gives the same message when the TV is unreachable and when it answers but `get_artmode()` fails.
 
-**File:** `app.py` — all routes
-**Severity:** Medium
+**11. The app needs the internet for its page libraries.**
+Without the CDNs, icons are missing and the adjust view can't crop. Hosting both files locally would fix this and simplify the security policy.
 
-There is no rate limiting on any of the API endpoints (`/api/connect`, `/api/upload`, `/api/artworks`, etc.). Although the server defaults to `127.0.0.1`, the launcher comment explicitly notes that `FRAME_TV_HOST=0.0.0.0` is a supported configuration for LAN use. On a shared LAN, any host could trigger large numbers of TV WebSocket connections or bulk image uploads without restriction.
+**12. Failed mattes and thumbnails are silent.**
+If the matte list doesn't load, only "None" is offered. A failed thumbnail keeps its placeholder until the gallery is refreshed.
 
-**Fix:** Add `flask-limiter` (or equivalent) with per-IP rate caps on all `/api/*` routes.
+**13. Installs aren't fully repeatable.**
+Only `samsungtvws` is pinned exactly. There is no lock file, and `pytest` isn't listed.
 
----
+**14. `uploads/` uses default folder permissions.**
+Other accounts on the computer may be able to list it. `mkstemp` keeps the files themselves private, and they are deleted after each upload.
 
-## 3. No CSRF Protection
+## Unknowns about the TV
 
-**File:** `app.py` — all POST routes
-**Severity:** Medium
+- Which setting turns Art Mode on by itself. The app undoes it and logs what was saved.
+- The shortest safe gap between display requests. 3 s is a guess that works.
+- How long the TV reports "off" after Art Mode is turned on. The app allows 10 s.
+- Whether the older slideshow commands work on a real pre-2022 TV.
 
-None of the POST routes validate a CSRF token. Any page loaded in the same browser can issue `fetch('/api/upload', { method:'POST', ... })` with the user's cookies/session if any future authentication is added, or can already trigger TV state changes if the server is reachable. Flask-WTF CSRF or a custom token header check would close this.
+## Other files that are out of date
 
----
+- `CLAUDE.md` lists `design/spec.md`, which doesn't exist.
+- `design/styleguide.html` and `design/code-connect/` describe parts of the old layout, such as tabs.
+- `TEST_REPORT.md` describes the app as of 2026-03-02.
+- `CREDITS.md` mentions cards and tabs that the Gallery layout replaced.
 
-## 4. Bare `except` Swallows All Errors Silently
+## Closed since the March version
 
-**File:** `app.py` lines 181, 236, 346; `static/js/app.js` lines 140–142, 413, 534, 621, 659, 766, 775
-**Severity:** Medium (debugging / reliability)
-
-Several bare or overly-broad exception handlers discard the exception entirely:
-
-```python
-# app.py:181 — artmode fetch on connect, exception silently becomes 'unknown'
-except Exception:
-    artmode = 'unknown'
-
-# app.py:236 — select_image failure after upload is silently dropped
-except Exception:
-    pass  # display failure is non-fatal
-
-# app.py:346 — JSON decode failure in get_artmode_settings silently ignored
-except (json.JSONDecodeError, KeyError):
-    pass
-```
-
-In JavaScript:
-
-```js
-// app.js:140–142 — matte load failure logged nowhere
-} catch {
-  // Non-fatal — keep existing options
-}
-
-// app.js:413 — bulk upload item error, no logging
-} catch { item.status = 'error'; }
-```
-
-Silent swallowing makes diagnosing TV compatibility issues harder. At minimum, the Python handlers should call `logger.debug(...)` on the caught exception.
-
----
-
-## 5. `display_timer` Not Range-Validated on Backend
-
-**File:** `app.py` lines 81–85
-**Severity:** Low–Medium
-
-`validate_artmode_settings` confirms `display_timer` is parseable as an integer but does not constrain its value to the set offered by the UI (`{1, 3, 5, 10, 15, 30, 60, 180, 720, 1440}`). An arbitrary large or negative integer is passed through to `a.set_artmode_settings()`. The TV may accept or silently ignore out-of-range values, or it may behave unexpectedly.
-
----
-
-## 6. `samsungtvws` Version Constraint Is Too Loose
-
-**File:** `requirements.txt` line 2
-**Severity:** Medium
-
-```
-samsungtvws>=2.6.0
-```
-
-The codebase already documents one breaking API change between major versions:
-
-```python
-# app.py:230
-# samsungtvws >= 3.x removed the 'show' kwarg from upload().
-```
-
-An unbounded `>=` constraint means `pip install` can silently pull in future major versions that introduce further breaking changes. A pinned upper bound (`>=2.6.0,<4`) or exact lock file would make behaviour predictable.
-
----
-
-## 7. No `requirements.txt` Lock File / Reproducible Environment
-
-**File:** `requirements.txt`
-**Severity:** Low–Medium
-
-All four dependencies use only minimum version bounds with no maximum and no lock file (`pip freeze` output or `pip-tools`-generated `requirements.lock`). This makes the environment non-reproducible across machines or over time and could introduce silent regressions when upstream packages release new versions.
-
----
-
-## 8. Token File Stored Next to Source Code
-
-**File:** `app.py` lines 40–41, 130–131
-**Severity:** Low–Medium
-
-```python
-TOKEN_FILE = os.path.join(BASE_DIR, 'samsung_tv_token.txt')
-```
-
-The Samsung pairing token is written to the same directory as the source code. Although `samsung_tv_token.txt` is in `.gitignore`, keeping secrets adjacent to source increases the risk of accidental exposure (e.g., copying the project folder, archiving, or a future `.gitignore` misconfiguration). The token is read-protected (`chmod 0o600`) only after the first write, not at creation time.
-
-**Fix:** Store the token under `~/.config/frame-tv-art/` or `~/.cache/frame-tv-art/` (the instance path used for Flask is already set to `~/.cache/frame-tv-art`). Apply `chmod 0o600` immediately after creating the file, before writing credentials.
-
----
-
-## 9. XSS Risk: `data.error` Interpolated Directly into `innerHTML`
-
-**File:** `static/js/app.js` line 739
-**Severity:** Low (localhost only) / Medium (if LAN-exposed)
-
-```js
-if (!data.success) {
-  artworksGrid.innerHTML = `<span class="muted">${data.error}</span>`;
-  return;
-}
-```
-
-The server-side `_err()` helper returns sanitised messages, but if a future refactor or library update causes `data.error` to contain TV-sourced or user-influenced content, this `innerHTML` interpolation would allow script injection. All other artwork-rendering code in the same function correctly uses `textContent` and `setAttribute`. This one path should follow the same pattern.
-
----
-
-## 10. Bulk Upload Skips Already-Done Items but Not Already-Errored Items
-
-**File:** `static/js/app.js` lines 396–415
-**Severity:** Low (UX bug)
-
-```js
-if (item.status === 'done') continue;
-```
-
-The bulk upload loop skips items already marked `done` (allowing resume), but does not skip items marked `error`. Re-clicking "Upload" after a partial failure re-attempts all pending and all errored items, which is generally desirable, but the count displayed in the toast (`${successCount} of ${all}`) uses `all = bulkQueue.length` rather than the number actually attempted. If some items were already `done` from a prior run, the "X of N" message misrepresents the outcome.
-
----
-
-## 11. `pairingAlert` Over-Triggers on Any Connection Error
-
-**File:** `static/js/app.js:457`
-**Severity:** Low
-
-```js
-const isFirst = /token|pair|connect|refused/i.test(data.error || '');
-pairingAlert.style.display = isFirst ? 'block' : 'none';
-```
-
-The regex `/connect/i` matches the generic server message "Could not connect to TV", so `pairingAlert` is shown on **any** connection failure, not just genuine pairing failures. A user whose TV is simply offline will see the pairing prompt unnecessarily. The condition should require a more specific signal (e.g., an explicit `data.needsPairing` flag from the backend) rather than substring-matching a human-readable error string.
-
----
-
-## 12. Launcher Script Uses `kill -9` Without Cleanup
-
-**File:** `Launch Frame TV Art.command` lines 14–17
-**Severity:** Low
-
-```zsh
-lsof -ti tcp:$PORT | xargs kill -9 2>/dev/null
-```
-
-`SIGKILL` prevents the existing Flask process from running `atexit` handlers, releasing file locks, or completing in-flight uploads. Any concurrent TV upload in progress at the time of re-launch will be silently aborted mid-transfer. A graceful `SIGTERM` with a short wait before falling back to `SIGKILL` would be safer.
-
----
-
-## 13. `loadMattes()` and `loadArtworks()` Have No Loading State
-
-**File:** `static/js/app.js` lines 105–143, 734–766
-**Severity:** Low (UX)
-
-`loadMattes()` fetches from `/api/mattes` silently with no loading indicator, spinner, or error feedback to the user. If the matte fetch fails (common on first connection attempts), the dropdown silently stays with only the default "None" option and the user receives no indication that dynamic mattes are unavailable.
-
-`loadArtworks()` does show a "Loading…" placeholder but the error path (`catch`) sets the grid to "Failed to load." with no retry affordance.
-
----
-
-## 14. No Input Length Limits on IP Field
-
-**File:** `templates/index.html` line 110; `static/js/app.js` lines 447–449
-**Severity:** Very Low
-
-The IP address `<input>` has no `maxlength` attribute. While the backend validates the value with `ipaddress.ip_address()`, an arbitrarily long string can still be sent as the `ip` payload by any client, making it easy to send unnecessarily large request bodies that are still valid JSON.
-
----
-
-## 15. `Upload_folder` Permissions Not Restricted at Creation
-
-**File:** `app.py` line 42
-**Severity:** Low
-
-```python
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-```
-
-`os.makedirs` uses the process umask. On a typical macOS system this results in `755` (world-readable). The `uploads/` directory holds the transient `upload_temp.jpg` file during processing. Although the temp file is deleted immediately after upload, the directory is readable by any local user during the write window. Using `os.makedirs(UPLOAD_FOLDER, mode=0o700, exist_ok=True)` would restrict access.
-
----
-
-## 16. Header Badge Hardcodes "Samsung Frame 2024"
-
-**File:** `templates/index.html` line 26
-**Severity:** Very Low (maintenance debt)
-
-```html
-<div class="header-badge">Samsung Frame 2024</div>
-```
-
-This will silently become inaccurate as the project is used with future TV generations. It should either be made dynamic or removed.
-
----
-
-## 17. No Automated Tests
-
-**Severity:** Medium (maintenance debt)
-
-There are no test files, test directories, or test framework dependencies anywhere in the project. The validation helpers (`validate_ip`, `validate_matte_id`, `validate_content_id`, `validate_artmode_settings`) and the response-normalisation logic in `get_artmode_settings` are well-suited for unit tests. Without them, regressions in input validation or TV response parsing are only caught manually.
-
----
-
-## 18. Cropper.js `replace()` Leaks the Original Blob URL
-
-**File:** `static/js/app.js` line 271
-**Severity:** Very Low (minor memory leak)
-
-```js
-cropper.replace(cropImage.src);
-```
-
-When `loadFile()` is called, `cropImage.src` is set to a `blob:` URL created by `URL.createObjectURL(file)`. The reset handler calls `cropper.replace(cropImage.src)` which re-renders from that blob URL — but the original blob URL is never revoked. For a single-image session this is negligible, but if a user loads many images in succession the accumulated blob URLs hold their backing data in memory until the page is closed.
-
----
-
-## 19. Lock Held During `_connect()` Blocking Call
-
-**File:** `app.py:135-154`
-**Severity:** Low (acceptable for single-user local app)
-
-`TVConnection.execute()` acquires `self._lock` and then calls `_connect()`, which can block for up to 90 seconds waiting for the user to accept a TV pairing prompt. While the lock is held, all other concurrent Flask requests to the same TV IP queue behind it. For the intended single-user local deployment this is unlikely to matter in practice, but it is worth noting if the app is ever extended for multi-user or LAN-shared use.
-
----
-
-## 20. Lock Held During Retry Sleep
-
-**File:** `app.py:152`
-**Severity:** Low
-
-Inside `TVConnection.execute()`, the 1.5-second retry sleep occurs while `self._lock` is held. This unnecessarily blocks other threads for the full sleep duration even though no TV I/O is taking place during that window. Moving the sleep outside the lock (or using a separate reconnect lock) would allow other request types to proceed during the wait.
-
----
-
-## 21. `/api/connect` Returns Misleading Error on `get_artmode()` Failure
-
-**File:** `app.py:234-238`
-**Severity:** Low
-
-```python
-except Exception:
-    return _err('Could not connect to TV')
-```
-
-If `supported()` succeeds but `get_artmode()` raises an exception (e.g., due to a TV firmware response change), the endpoint returns "Could not connect to TV" — the same message shown when the TV is not reachable at all. The frontend (and the user) cannot distinguish a genuine connectivity failure from a post-connect API error. A separate error message or a structured error code field would make the failure mode diagnosable.
-
----
-
-## Summary Table
-
-| # | Area | File | Severity |
-|---|------|------|----------|
-| — | Repeated pairing dialogs | — | **RESOLVED** |
-| 1 | Race condition — shared temp file (CRITICAL) | `app.py:271` | Critical |
-| 2 | No rate limiting | `app.py` all routes | Medium |
-| 3 | No CSRF protection | `app.py` all POST routes | Medium |
-| 4 | Silent broad exception handlers | `app.py:181,236,346` / `app.js:140,413,534` | Medium |
-| 5 | `display_timer` not range-validated | `app.py:81` | Low–Medium |
-| 6 | Loose `samsungtvws` version bound | `requirements.txt:2` | Medium |
-| 7 | No lock file / reproducible env | `requirements.txt` | Low–Medium |
-| 8 | Token stored next to source code | `app.py:40` | Low–Medium |
-| 9 | XSS via `data.error` in `innerHTML` | `app.js:739` | Low–Medium |
-| 10 | Bulk upload "X of N" toast miscounts | `app.js:418` | Low |
-| 11 | Pairing alert over-triggers on any connection error | `app.js:457` | Low |
-| 12 | Launcher uses `kill -9` | `Launch Frame TV Art.command:16` | Low |
-| 13 | No loading state for mattes/artworks | `app.js:105,734` | Low |
-| 14 | No maxlength on IP input | `templates/index.html:110` | Very Low |
-| 15 | `uploads/` created world-readable | `app.py:42` | Low |
-| 16 | Header badge hardcodes "2024" | `templates/index.html:26` | Very Low |
-| 17 | No automated tests | — | Medium |
-| 18 | Blob URL leak on crop reset | `app.js:271` | Very Low |
-| 19 | Lock held during `_connect()` blocking call | `app.py:135-154` | Low |
-| 20 | Lock held during retry sleep | `app.py:152` | Low |
-| 21 | `/api/connect` misleading error on post-connect failure | `app.py:234-238` | Low |
+| Concern | How |
+|---|---|
+| Shared temporary file | Unique names from `mkstemp` |
+| `display_timer` not checked | Fixed list of values |
+| Loose `samsungtvws` version | Pinned to 3.0.4 |
+| Token next to the source code | Moved to `~/.cache/frame-tv-art/` |
+| Error text placed in `innerHTML` | `innerHTML` is no longer used |
+| Bulk upload miscounted | Replaced by the single queue |
+| Pairing message on every failure | Server sends `pairing: true` |
+| Header said "Samsung Frame 2024" | Removed |
+| No automated tests | 42 tests |
+| Picture addresses never released | Released when a picture leaves the queue |

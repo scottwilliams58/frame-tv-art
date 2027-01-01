@@ -288,6 +288,8 @@ Checked against a simulated TV (`tests/fake_tv.py`), not a real one.
 - **35. The page said an upload was on the TV when showing it had failed.** `/api/upload` ignored a failed display request and still reported success. Found by reading the code, reproduced in the page with a fake TV. **Fix:** the route only uploads; the page then shows the picture through `showOnTV()`, which repeats a lost request and reports a failure.
 - **36. Switching between two TVs asked for permission every time.** All TVs shared one token file, so each TV's token replaced or deleted the other's. Reproduced with fake TVs; not seen on real ones. **Fix:** one token file per address. A new address starts from a saved token, so an existing pairing survives the upgrade and a change of address.
 - **37. Some slideshow times could not be saved.** Seen in the Mac app on the real TV with "3 hrs": no answer for 25 s, then "Could not save settings". Frames from 2022 on accept only off, 15, 60, 720 and 1440 minutes (3 on some models) and refuse the rest with error -7; the category `MY-C0008` is refused too. The code then tried the older `auto_rotation` name, which these TVs never answer, so the refusal looked like a timeout. The accepted times come from other projects' notes on the TV software, not from this TV. **Fix in `mac/` only:** offer those times, don't retry a refused change under the older name, and show the reason. `app.py` still has this bug.
+- **38. Shuffle was lost if it was turned on before a display time was picked.** On the real TV, shuffle was turned on, then 12 hrs was picked, and the TV announced "every 12h in order". The likely cause, inferred from the app's log: the TV drops shuffle while rotation is off, and picking a time then sent back the TV's own "in order". **Fix in `mac/` only:** remember shuffle in the app while rotation is off, and send it with the time. `app.py` also fills shuffle from the TV's status, so it probably has the same bug.
+- **39. Nothing said whether a setting was saved.** **Fix in `mac/` only:** read the settings back after each change, and show "Saved on your TV" or name what the TV didn't keep.
 
 **Still open:** The Figma Code Connect files need node IDs, but the file named in `figma.config.json` is empty.
 
@@ -334,3 +336,5 @@ Checked against a simulated TV (`tests/fake_tv.py`), not a real one.
 | 35 | app.py, app.js | 🟡 | Page claimed an upload was showing when it wasn't | Fixed — needs TV check |
 | 36 | app.py | 🟡 | Switching between two TVs asked for permission again | Fixed — needs TV check |
 | 37 | mac/ (and app.py) | 🟡 | Some slideshow times could not be saved | Fixed in `mac/` — needs TV check |
+| 38 | mac/ (and probably app.py) | 🟡 | Shuffle was lost if turned on before a display time | Fixed in `mac/` — needs TV check |
+| 39 | mac/ (and app.py) | 🟢 | Nothing said whether a setting was saved | Fixed in `mac/` — needs TV check |

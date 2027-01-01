@@ -82,9 +82,15 @@ impl Changes {
         if let (Some(_), Some(sub_category)) = (category, sub_category) {
             request["sub_category_id"] = sub_category.into();
         }
-        art.request(request)?;
+        log::info!("Slideshow was {}", summary(&status));
+        let answer = art.request(request)?;
+        log::info!("Slideshow is now {}", summary(&answer));
         Ok(())
     }
+}
+
+fn summary(status: &Value) -> String {
+    format!("{}, {}, {}", status["value"], status["type"], status["category_id"])
 }
 
 /// The name this TV has for its slideshow, and the status; None if it reports neither.

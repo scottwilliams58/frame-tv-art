@@ -220,9 +220,12 @@
       </select>
     </div>
   </section>
-  <p class="notice notice--error" id="settingsError" role="alert" hidden></p>
-  <button type="button" class="btn btn-primary btn-big" id="applySettings" hidden></button>
-  <button type="button" class="btn btn-quiet" id="discardSettings" hidden>Undo these changes</button>
+  <div class="drawer-status">
+    <p class="save-status" id="saveStatus" role="status"></p>
+    <p class="notice notice--error" id="settingsError" role="alert" hidden></p>
+    <button type="button" class="btn btn-primary btn-big" id="applySettings" hidden></button>
+    <button type="button" class="btn btn-quiet" id="discardSettings" hidden>Undo these changes</button>
+  </div>
   <div class="drawer-foot">
     <span class="tv-status" id="drawerTv"></span>
     <button type="button" class="btn btn-quiet" id="changeTv">Use a different TV</button>

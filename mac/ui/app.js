@@ -838,6 +838,8 @@ let pending = {};           // setting name -> value not yet on the TV
 let tvSettings = {};        // last values read from or saved to the TV
 let saving = false;
 let saveTimer;
+const SAVED = 'Saved on your TV';
+let saveResult = '';           // what the TV did with the last change
 const pendingKey = () => `pendingSettings:${tvIp}`;
 
 const isOn = v => v === true || v === 'true' || v === 'on';
@@ -860,8 +862,15 @@ function dropUnknownChoices() {
   store.set(pendingKey(), Object.keys(pending).length ? JSON.stringify(pending) : null);
 }
 
+/* The TV forgets shuffle while its artwork doesn't rotate, so remember the choice
+   here and send it along with the next display time. */
+const shuffleKey = () => `shuffle:${tvIp}`;
+const rotates = () => (pending.display_timer ?? tvSettings.display_timer) !== 'off';
+
 function showSettings() {
-  Object.entries({ ...tvSettings, ...pending }).forEach(([name, value]) => {
+  const shown = { ...tvSettings, ...pending };
+  if (!rotates() && store.get(shuffleKey())) shown.shuffle = store.get(shuffleKey());
+  Object.entries(shown).forEach(([name, value]) => {
     const c = settingControls[name];
     if (!c || value === null || value === undefined) return;
     if (c.toggle) setChecked(c.el, isOn(value)); else c.el.value = value;
@@ -871,9 +880,18 @@ function showSettings() {
 
 Object.entries(settingControls).forEach(([name, c]) => {
   const changed = value => {
+    if (name === 'display_timer' && !('shuffle' in pending)) store.set(shuffleKey(), String(isChecked($('shuffle'))));
+    if (name === 'shuffle') store.set(shuffleKey(), String(value));
     pending[name] = value;
-    store.set(pendingKey(), JSON.stringify(pending));
     settingsError('');
+    saveResult = '';
+    if (!rotates()) {
+      delete pending.shuffle;
+      if (name === 'shuffle') saveResult = 'Shuffle starts once you choose how often to change artwork';
+    } else if (name === 'display_timer') {
+      pending.shuffle = store.get(shuffleKey()) === 'true';
+    }
+    store.set(pendingKey(), Object.keys(pending).length ? JSON.stringify(pending) : null);
     showSettings();
     renderSettingsState();
     clearTimeout(saveTimer);
@@ -894,9 +912,10 @@ function renderSettingsState() {
   $('artBox').dataset.on = String(artModeOn);
   $('artHead').textContent = artModeOn ? 'Art Mode is on' : 'Art Mode is off';
   $('artNote').textContent = !artModeOn ? 'Changes wait here. Nothing appears on the TV until you turn Art Mode on.'
-    : saving ? 'Sending your changes to the TV…'
     : waiting && failed ? 'Some changes have not reached the TV.'
     : 'Changes appear on the TV as you make them.';
+  $('saveStatus').textContent = failed ? '' : saving || (waiting && artModeOn) ? 'Saving…' : saveResult;
+  $('saveStatus').dataset.saved = String(!saving && !waiting && !failed && saveResult === SAVED);
   $('applySettings').hidden = !waiting || (artModeOn && !failed);
   $('applySettings').textContent = artModeOn ? 'Try again' : 'Turn on Art Mode with these settings';
   $('discardSettings').hidden = $('applySettings').hidden;
@@ -914,26 +933,65 @@ $('discardSettings').addEventListener('click', () => {
   renderSettingsState();
 });
 
+/* The TV can accept a change and still not keep it, so read the settings back.
+   Returns the names it did not keep, or null if it could not be asked. */
+async function notKept(sent, ip) {
+  for (let attempt = 1; ; attempt++) {
+    const { data } = await tv('settings');
+    if (!data || ip !== tvIp) return null;
+    tvSettings = data;
+    const names = Object.keys(sent).filter(name => {
+      const now = data[name];
+      if (now === null || now === undefined) return false;
+      if (name === 'shuffle' && data.display_timer === 'off') return false;
+      return settingControls[name].toggle ? isOn(now) !== isOn(sent[name]) : String(now) !== String(sent[name]);
+    });
+    if (!names.length || attempt === 2) return names;
+    await new Promise(done => setTimeout(done, 1000));   // it may still be applying it
+  }
+}
+
+const settingLabels = {
+  brightness: 'Brightness', color_temperature: 'Color', brightness_sensor: 'Adjust to room light',
+  display_timer: 'Change artwork every', shuffle: 'Shuffle',
+  motion_timer: 'Turn art off after', motion_sensitivity: 'Motion sensitivity',
+};
+
 async function savePending() {
   clearTimeout(saveTimer);
   if (saving || !tvConnected || !artModeOn || !Object.keys(pending).length) return;
   saving = true;
+  saveResult = '';
   renderSettingsState();
   const key = pendingKey();
   const mine = pending;           // replaced when another TV is connected
   const sent = { ...pending };
-  const { error: problem } = await tv('change_settings', { changes: sent });
+  const ip = tvIp;
+  let { error: problem } = await tv('change_settings', { changes: sent });
+  const saved = !problem;
+  const lost = saved ? await notKept(sent, ip) : [];
   saving = false;
-  if (!problem) {
+  if (saved) {
     // Keep anything changed again while this was on its way
     Object.keys(sent).forEach(name => { if (mine[name] === sent[name]) delete mine[name]; });
     store.set(key, Object.keys(mine).length ? JSON.stringify(mine) : null);
   }
   if (mine !== pending) return;
-  if (problem) settingsError(`${problem}.`);
-  else Object.assign(tvSettings, sent);
+  if (!lost) {
+    Object.assign(tvSettings, sent);
+    saveResult = 'Your TV accepted the change';
+  } else if (lost.length) {
+    problem = `Your TV didn't keep the change to ${lost.map(name => settingLabels[name]).join(', ')}`;
+  } else if (saved) {
+    saveResult = SAVED;
+  }
+  if (problem) {
+    settingsError(`${problem}.`);
+    if (!$('settingsDrawer').open) showToast(`${problem}.`, 'error');
+  }
+  showSettings();
   renderSettingsState();
-  if (!problem) savePending();
+  if (saved) savePending();
 }
 
 async function loadSettings() {
@@ -948,6 +1006,7 @@ async function loadSettings() {
 
 $('openSettings').addEventListener('click', () => {
   settingsError('');
+  saveResult = '';
   showSettings();
   renderSettingsState();
   $('settingsDrawer').showModal();

@@ -260,6 +260,12 @@ dialog::backdrop { background: rgba(5, 9, 22, .62); }
 .slider-row label, .slider-row output { font-size: 15px; font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
 .slider-row output, .slider-row span:last-child { text-align: right; }
 .slider-row input { grid-column: 1 / -1; width: 100%; height: 32px; accent-color: #32b0ca; cursor: pointer; }
+/* Stays in view however far the settings are scrolled */
+.drawer-status { position: sticky; bottom: -24px; display: flex; flex-direction: column; gap: 12px; background: var(--surface); }
+.drawer-status:has(> :not([hidden]):not(:empty)) { padding: 16px 0 24px; border-top: 1px solid var(--border); }
+.save-status { font-weight: 500; }
+.save-status:empty { display: none; }
+.save-status[data-saved="true"]::before { content: '✓'; margin-right: 8px; color: var(--success); font-weight: 700; }
 .drawer-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
 
 /* ── Confirm removal ── */

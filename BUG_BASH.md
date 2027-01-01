@@ -287,6 +287,7 @@ Checked against a simulated TV (`tests/fake_tv.py`), not a real one.
 - **34. A setting saved just after turning Art Mode on could turn it off again.** Found while building the Gallery layout, which saves as you change things: the TV may still report "off" for a moment, so `_stay_out_of_art_mode()` would undo the user's own choice. **Fix:** skip that check for 10 s after the user asks for Art Mode or shows an artwork. The TV's real delay is not measured.
 - **35. The page said an upload was on the TV when showing it had failed.** `/api/upload` ignored a failed display request and still reported success. Found by reading the code, reproduced in the page with a fake TV. **Fix:** the route only uploads; the page then shows the picture through `showOnTV()`, which repeats a lost request and reports a failure.
 - **36. Switching between two TVs asked for permission every time.** All TVs shared one token file, so each TV's token replaced or deleted the other's. Reproduced with fake TVs; not seen on real ones. **Fix:** one token file per address. A new address starts from a saved token, so an existing pairing survives the upgrade and a change of address.
+- **37. Some slideshow times could not be saved.** Seen in the Mac app on the real TV with "3 hrs": no answer for 25 s, then "Could not save settings". Frames from 2022 on accept only off, 15, 60, 720 and 1440 minutes (3 on some models) and refuse the rest with error -7; the category `MY-C0008` is refused too. The code then tried the older `auto_rotation` name, which these TVs never answer, so the refusal looked like a timeout. The accepted times come from other projects' notes on the TV software, not from this TV. **Fix in `mac/` only:** offer those times, don't retry a refused change under the older name, and show the reason. `app.py` still has this bug.
 
 **Still open:** The Figma Code Connect files need node IDs, but the file named in `figma.config.json` is empty.
 
@@ -332,3 +333,4 @@ Checked against a simulated TV (`tests/fake_tv.py`), not a real one.
 | 34 | app.py | 🟡 | Saving just after turning Art Mode on could turn it off | Fixed — needs TV check |
 | 35 | app.py, app.js | 🟡 | Page claimed an upload was showing when it wasn't | Fixed — needs TV check |
 | 36 | app.py | 🟡 | Switching between two TVs asked for permission again | Fixed — needs TV check |
+| 37 | mac/ (and app.py) | 🟡 | Some slideshow times could not be saved | Fixed in `mac/` — needs TV check |

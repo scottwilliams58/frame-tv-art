@@ -143,6 +143,7 @@ async function connectToTV() {
   mattes = [];
   $('drawerTv').textContent = `TV connected at ${ip}`;
   pending = JSON.parse(store.get(pendingKey()) || '{}');
+  dropUnknownChoices();
   setArtModeState(artMode === 'on');
   go('gallery');
   refreshNow();
@@ -849,6 +850,15 @@ const settingControls = {
   motion_timer:       { el: $('motionTimer') },
   motion_sensitivity: { el: $('motionSens') },
 };
+
+/* A saved change can name a choice this version no longer offers. */
+function dropUnknownChoices() {
+  Object.entries(pending).forEach(([name, value]) => {
+    const options = settingControls[name]?.el.options;
+    if (options && ![...options].some(o => o.value === value)) delete pending[name];
+  });
+  store.set(pendingKey(), Object.keys(pending).length ? JSON.stringify(pending) : null);
+}
 
 function showSettings() {
   Object.entries({ ...tvSettings, ...pending }).forEach(([name, value]) => {

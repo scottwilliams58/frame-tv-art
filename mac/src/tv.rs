@@ -130,7 +130,7 @@ impl Tv {
             };
             log::warn!("TV call failed: {error}");
             // After a plain "no" the connection is still good.
-            if !matches!(error, Error::Rejected(_)) {
+            if !matches!(error, Error::Rejected { .. }) {
                 self.art = None;
             }
             let again = match error {
@@ -234,7 +234,7 @@ impl Tv {
         self.run(self.timing.delete, Retry::Never, |art| {
             match art.delete(ids) {
                 // One artwork the TV won't delete can fail a batch that partly worked.
-                Err(Error::Rejected(why)) => log::warn!("TV rejected part of a removal: {why}"),
+                Err(e @ Error::Rejected { .. }) => log::warn!("Part of a removal failed: {e}"),
                 other => other?,
             }
             // The list shows what was really deleted; the TV's reply may not.
@@ -262,6 +262,7 @@ impl Tv {
     pub fn change_settings(&mut self, changes: &Changes) -> Result<()> {
         let Timing { now, art_mode_watch, art_mode_settle, .. } = self.timing;
         let just_asked = self.asked_for_art.is_some_and(|t| t.elapsed() < art_mode_settle);
+        log::info!("Changing {changes:?}");
         self.run(self.timing.request, Retry::IfLost, |art| {
             let was_off = !just_asked && art.art_mode()? == "off";
             let result = changes.send(art);

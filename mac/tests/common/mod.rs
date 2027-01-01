@@ -205,6 +205,18 @@ fn answer(ws: &mut WebSocket<TcpStream>, state: &Arc<Mutex<State>>, r: &Value) -
         reply(ws, id, error);
         return true;
     }
+    if name.ends_with("auto_rotation_status") && !s.legacy_slideshow {
+        return true; // 2022 and later TVs ignore the older name
+    }
+    if name == "set_slideshow_status"
+        && (!matches!(r["value"].as_str(), Some("off" | "15" | "60" | "720" | "1440"))
+            || r["category_id"] == "MY-C0008")
+    {
+        let mut refusal = error;
+        refusal["error_code"] = "-7".into();
+        reply(ws, id, refusal);
+        return true;
+    }
     if name.starts_with("set_") && name != "set_artmode_status" && s.switches_itself_on {
         s.artmode = "on".into();
     }

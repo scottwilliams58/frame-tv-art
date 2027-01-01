@@ -75,6 +75,16 @@ async fn with_tv<T: Send + 'static>(
                  on your network. You can also turn it on in System Settings, Privacy & \
                  Security, Local Network",
             ),
+            Error::Rejected { request, code } if code == "-7" && request.contains("slideshow") => {
+                failure(
+                    "The TV refused that slideshow. It may not offer that time, or it may have \
+                     no art to rotate",
+                )
+            }
+            Error::Rejected { code, .. } => {
+                failure(format!("{problem}. The TV refused it (error {code})"))
+            }
+            Error::Timeout => failure(format!("{problem}. The TV didn't answer in time")),
             _ => failure(problem),
         }
     })

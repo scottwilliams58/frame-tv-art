@@ -5,8 +5,8 @@ use serde_json::{Map, Value, json};
 
 use crate::art::{Art, Error, Result, embedded};
 
-const DISPLAY_TIMERS: [&str; 11] =
-    ["off", "1", "3", "5", "10", "15", "30", "60", "180", "720", "1440"];
+/// The TV refuses any other time (error -7), and some models refuse "3" too.
+const DISPLAY_TIMERS: [&str; 6] = ["off", "3", "15", "60", "720", "1440"];
 const MOTION_TIMERS: [&str; 7] = ["off", "5", "15", "30", "60", "120", "240"];
 
 /// Only the settings the user changed.
@@ -62,49 +62,43 @@ impl Changes {
     /// One command sets duration, order and category together, and leaving out the
     /// duration stops the slideshow, so fill the gaps from the TV's current status.
     fn send_slideshow(&self, art: &mut Art) -> Result<()> {
-        let status = slideshow_status(art)?.unwrap_or_default();
+        let (name, status) = slideshow_status(art)?
+            .ok_or_else(|| Error::Unexpected("this TV reports no slideshow".into()))?;
         let timer = self
             .display_timer
             .clone()
             .or_else(|| display_timer(&status))
             .ok_or_else(|| Error::Unexpected("no current display time".into()))?;
         let shuffle = self.shuffle.or_else(|| shuffles(&status)).unwrap_or(false);
-        let category = status["category_id"].as_str().filter(|c| !c.is_empty());
-        slideshow_request(
-            art,
-            "set",
-            json!({
-                "value": timer,
-                "category_id": category.unwrap_or("MY-C0002"),
-                "type": if shuffle { "shuffleslideshow" } else { "slideshow" },
-            }),
-        )?;
+        // "Recent" is a category the TV reports but can't rotate, so use the user's pictures.
+        let category = status["category_id"].as_str().filter(|c| !matches!(*c, "" | "MY-C0008"));
+        let mut request = json!({
+            "request": format!("set_{name}_status"),
+            "value": timer,
+            "category_id": category.unwrap_or("MY-C0002"),
+            "type": if shuffle { "shuffleslideshow" } else { "slideshow" },
+        });
+        let sub_category = status["sub_category_id"].as_str().filter(|c| !c.is_empty());
+        if let (Some(_), Some(sub_category)) = (category, sub_category) {
+            request["sub_category_id"] = sub_category.into();
+        }
+        art.request(request)?;
         Ok(())
     }
 }
 
-/// Use the 2022 and later command, or the older one if the TV rejects it.
-fn slideshow_request(art: &mut Art, verb: &str, mut request: Value) -> Result<Value> {
-    request["request"] = format!("{verb}_slideshow_status").into();
-    match art.request(request.clone()) {
-        Err(Error::Rejected(_)) => {
-            request["request"] = format!("{verb}_auto_rotation_status").into();
-            art.request(request)
+/// The name this TV has for its slideshow, and the status; None if it reports neither.
+/// Only reading tries both names: a 2022 or later TV never answers the older one, so
+/// trying it after a refused change would hide the refusal behind a timeout.
+fn slideshow_status(art: &mut Art) -> Result<Option<(&'static str, Value)>> {
+    for name in ["slideshow", "auto_rotation"] {
+        match art.request(json!({"request": format!("get_{name}_status")})) {
+            Ok(status) => return Ok(Some((name, status))),
+            Err(e @ Error::Rejected { .. }) => log::warn!("No slideshow status: {e}"),
+            Err(e) => return Err(e),
         }
-        other => other,
     }
-}
-
-/// None if this TV doesn't report one.
-fn slideshow_status(art: &mut Art) -> Result<Option<Value>> {
-    match slideshow_request(art, "get", json!({})) {
-        Ok(status) => Ok(Some(status)),
-        Err(Error::Rejected(why)) => {
-            log::warn!("TV did not report its slideshow: {why}");
-            Ok(None)
-        }
-        Err(e) => Err(e),
-    }
+    Ok(None)
 }
 
 fn display_timer(status: &Value) -> Option<String> {
@@ -123,7 +117,7 @@ fn shuffles(status: &Value) -> Option<bool> {
 /// Every setting the TV reports, by the names `Changes` uses.
 pub fn read(art: &mut Art) -> Result<Map<String, Value>> {
     let mut settings = flatten(&art.request(json!({"request": "get_artmode_settings"}))?);
-    if let Some(status) = slideshow_status(art)? {
+    if let Some((_, status)) = slideshow_status(art)? {
         if let Some(timer) = display_timer(&status) {
             settings.insert("display_timer".into(), timer.into());
         }

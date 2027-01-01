@@ -32,8 +32,8 @@ pub enum Error {
     Timeout,
     /// The connection failed or dropped.
     Lost(String),
-    /// The TV answered, but said no.
-    Rejected(String),
+    /// The TV answered, but said no. -7 means it doesn't accept a value.
+    Rejected { request: String, code: String },
     /// The TV's answer made no sense.
     Unexpected(String),
 }
@@ -47,7 +47,7 @@ impl std::fmt::Display for Error {
             Error::NoRoute => write!(f, "no route to the TV"),
             Error::Timeout => write!(f, "the TV did not answer in time"),
             Error::Lost(why) => write!(f, "connection lost: {why}"),
-            Error::Rejected(why) => write!(f, "the TV rejected {why}"),
+            Error::Rejected { request, code } => write!(f, "the TV rejected {request} (error {code})"),
             Error::Unexpected(why) => write!(f, "unexpected answer: {why}"),
         }
     }
@@ -312,7 +312,11 @@ impl Art {
                 let request = embedded(&answer["request_data"])
                     .and_then(|r| r["request"].as_str().map(String::from))
                     .unwrap_or_else(|| "a request".into());
-                return Err(Error::Rejected(format!("{request} (error {})", answer["error_code"])));
+                let code = match &answer["error_code"] {
+                    Value::String(code) => code.clone(),
+                    code => code.to_string(),
+                };
+                return Err(Error::Rejected { request, code });
             }
             if event.is_none_or(|e| answer["event"] == e) {
                 return Ok(answer);
@@ -358,8 +362,8 @@ impl Art {
     pub fn current(&mut self) -> Result<Option<String>> {
         match self.request(json!({"request": "get_current_artwork"})) {
             Ok(answer) => Ok(answer["content_id"].as_str().map(String::from)),
-            Err(Error::Rejected(why)) => {
-                log::warn!("TV did not report its current artwork: {why}");
+            Err(e @ Error::Rejected { .. }) => {
+                log::warn!("TV did not report its current artwork: {e}");
                 Ok(None)
             }
             Err(e) => Err(e),

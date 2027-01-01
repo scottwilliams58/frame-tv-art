@@ -202,6 +202,25 @@ fn a_slideshow_change_keeps_the_rest() {
 }
 
 #[test]
+fn reports_a_refused_slideshow_time_at_once() {
+    let tv = FakeTv::start();
+    let mut app = tv.app();
+    let start = Instant::now();
+    let result = app.change_settings(&changes(json!({"display_timer": "3", "shuffle": true})));
+    assert!(matches!(result, Err(Error::Rejected { code, .. }) if code == "-7"));
+    assert!(start.elapsed() < Duration::from_millis(500));
+    assert_eq!(tv.changes(), ["set_slideshow_status"]);
+}
+
+#[test]
+fn rotates_the_users_pictures_if_the_tv_is_on_recent() {
+    let tv = FakeTv::start();
+    tv.with(|s| s.slideshow["category_id"] = "MY-C0008".into());
+    tv.app().change_settings(&changes(json!({"display_timer": "60"}))).unwrap();
+    assert_eq!(tv.with(|s| s.slideshow["category_id"].clone()), "MY-C0002");
+}
+
+#[test]
 fn changing_settings_leaves_art_mode_as_it_was() {
     for mode in ["on", "off"] {
         let tv = FakeTv::start();
@@ -225,7 +244,7 @@ fn settings_right_after_turning_art_mode_on_keep_it_on() {
 #[test]
 fn rejects_settings_the_tv_does_not_take() {
     for bad in [json!({"brightness": 11}), json!({"color_temperature": 6}),
-                json!({"display_timer": "2"}), json!({"motion_sensitivity": "4"})] {
+                json!({"display_timer": "180"}), json!({"motion_sensitivity": "4"})] {
         assert!(!changes(bad).are_valid());
     }
     assert!(changes(json!({"brightness": 0, "color_temperature": -5, "display_timer": "off"})).are_valid());

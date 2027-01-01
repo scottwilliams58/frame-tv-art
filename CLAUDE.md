@@ -2,6 +2,8 @@
 
 Local Python/Flask app that uploads and manages art on a Samsung Frame TV over the LAN. Runs on the same network as the TV at http://127.0.0.1:5001.
 
+`mac/` holds a separate, self-contained Mac app in Rust (Tauri) that does the same job. See `mac/README.md`. A fix to TV behaviour in one usually belongs in the other.
+
 ## Knowledge base
 
 In this repo:

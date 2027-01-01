@@ -26,3 +26,14 @@ The core Samsung TV WebSocket library used by this project:
 **[samsungtvws](https://github.com/xchwarze/samsung-tv-ws-api)**
 by [DSR!](https://github.com/xchwarze)
 Licensed under **LGPL-3.0**
+
+The Mac app in `mac/` doesn't include this library, but its TV messages in `mac/src/art.rs` follow the library's.
+
+---
+
+## Cropper.js and Lucide
+
+Copies are in `mac/ui/vendor/`.
+
+- **[Cropper.js](https://github.com/fengyuanchen/cropperjs)** by Chen Fengyuan, **MIT**
+- **[Lucide](https://github.com/lucide-icons/lucide)**, **ISC**

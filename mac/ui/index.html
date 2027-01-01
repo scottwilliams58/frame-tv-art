@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Frame TV Art</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="vendor/cropper.min.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="dropHint" class="drop-hint" hidden>Drop to add to your art</div>
+<input type="file" id="fileInput" accept="image/*,.heic,.heif" multiple hidden />
+
+<!-- ── Connect ── -->
+<div class="view" id="viewConnect">
+  <header class="bar">
+    <span class="brand"><i data-lucide="tv"></i>Frame TV Art</span>
+    <button type="button" class="btn btn-quiet" id="cancelConnect" hidden>Back to your art</button>
+  </header>
+  <main class="connect">
+    <div class="connect-form">
+      <h1 class="big">Connect to your Frame TV</h1>
+      <p class="lead">You only do this once. Next time the app opens straight to your art.</p>
+      <form id="connectForm">
+        <label for="tvIp">TV address</label>
+        <div class="input-row">
+          <input class="input" id="tvIp" type="text" inputmode="decimal" placeholder="192.168.1.100" spellcheck="false" autocomplete="off" />
+          <button class="btn btn-primary btn-big" id="connectBtn">Connect</button>
+        </div>
+        <p class="connect-status" id="connectStatus" role="status" hidden></p>
+      </form>
+      <div class="connect-help">
+        <h2>Where to find it</h2>
+        <p>On the TV, open Settings, General, Network, Network Status. The address looks like four numbers with dots between them.</p>
+      </div>
+    </div>
+    <div class="connect-tv">
+      <div class="tv-frame"><div class="tv-screen">
+        <div class="tv-prompt" aria-hidden="true">
+          <span>Allow this device to connect?</span>
+          <span class="tv-prompt-buttons"><b>Allow</b><b>Deny</b></span>
+        </div>
+      </div></div>
+      <p class="lead">The first time, your TV asks for permission. Choose <strong>Allow</strong> with the TV remote.</p>
+    </div>
+  </main>
+</div>
+
+<!-- ── Gallery ── -->
+<div class="view" id="viewGallery" hidden>
+  <header class="bar" id="galleryBar">
+    <span class="brand"><i data-lucide="tv"></i>Frame TV Art</span>
+    <div class="bar-end">
+      <span class="tv-status">TV connected</span>
+      <span class="switch-label">Art Mode <button type="button" role="switch" aria-checked="false" class="switch art-switch" id="artModeSwitch" aria-label="Art Mode"></button></span>
+      <button type="button" class="btn" id="openSettings"><i data-lucide="sliders-horizontal"></i>TV settings</button>
+      <button type="button" class="btn btn-primary" id="addArt"><i data-lucide="plus"></i>Add art</button>
+    </div>
+  </header>
+  <header class="bar bar--select" id="selectBar" hidden>
+    <span class="select-count" id="selectCount" aria-live="polite"></span>
+    <div class="bar-end">
+      <button type="button" class="btn" id="cancelSelect">Cancel</button>
+      <button type="button" class="btn btn-danger" id="removeArtworks" disabled><i data-lucide="trash-2"></i>Remove from TV</button>
+    </div>
+  </header>
+  <main class="page">
+    <div class="page-head">
+      <h1 id="galleryTitle">Your art</h1>
+      <p id="selectHelp" hidden></p>
+      <div class="page-tools" id="galleryTools">
+        <button type="button" class="btn btn-primary" id="resumeAdd" hidden></button>
+        <div class="pills" id="filters" role="group" aria-label="Show" hidden></div>
+        <button type="button" class="btn btn-icon" id="refreshArtworks" aria-label="Refresh" title="Refresh"><i data-lucide="refresh-cw"></i></button>
+        <button type="button" class="btn" id="selectArtworks">Select</button>
+      </div>
+    </div>
+    <p class="notice notice--error" id="artworksError" role="alert" hidden></p>
+    <div class="grid" id="artworksGrid"></div>
+    <p class="page-foot" id="galleryHint">Click any artwork to show it on the TV. Drop pictures anywhere in this window to add them.</p>
+  </main>
+</div>
+
+<!-- ── Add art ── -->
+<div class="view" id="viewAdd" hidden>
+  <header class="bar">
+    <button type="button" class="btn btn-quiet" id="leaveAdd"><i data-lucide="chevron-left"></i>Your art</button>
+    <span class="tv-status">TV connected</span>
+  </header>
+  <main class="page split">
+    <section class="split-main">
+      <div class="page-head">
+        <div>
+          <h1 id="addTitle"></h1>
+          <p id="addNote"></p>
+        </div>
+        <button type="button" class="btn" id="addMore"><i data-lucide="plus"></i>Add more</button>
+      </div>
+      <div class="queue" id="queueGrid"></div>
+    </section>
+    <aside class="panel">
+      <h2 id="matteAllTitle">Matte</h2>
+      <div class="matte-preview" id="mattePreview"><img alt="Matte preview" id="mattePreviewImg" /></div>
+      <div class="matte-picker" id="matteAll"></div>
+      <div class="setting setting--top">
+        <span id="showAfterLabel">Show it when done</span>
+        <button type="button" role="switch" aria-checked="true" class="switch" id="showAfter" aria-labelledby="showAfterLabel"></button>
+      </div>
+      <button type="button" class="btn btn-primary btn-big" id="sendBtn"></button>
+      <div class="progress" id="progress" hidden>
+        <strong id="progressLabel" role="status"></strong>
+        <div class="progress-bar"><div id="progressFill"></div></div>
+        <button type="button" class="btn" id="stopUpload">Stop after this one</button>
+      </div>
+      <p class="fine">Sent in 4K. Each picture takes up to 40 seconds.</p>
+    </aside>
+  </main>
+</div>
+
+<!-- ── Adjust one picture ── -->
+<div class="view" id="viewAdjust" hidden>
+  <header class="bar">
+    <button type="button" class="btn btn-quiet" id="leaveAdjust"><i data-lucide="chevron-left"></i>All pictures</button>
+    <span class="bar-note" id="adjustName"></span>
+  </header>
+  <main class="page split">
+    <section class="split-main">
+      <h1>Choose what shows on the TV</h1>
+      <div class="crop-area"><img id="cropImage" alt="Picture to crop" /></div>
+      <p class="page-foot">Drag the picture or the corners. Scroll to zoom.</p>
+    </section>
+    <aside class="panel panel--plain">
+      <h2>On the TV</h2>
+      <div class="tv-frame tv-frame--small"><div class="tv-screen tv-screen--matte" id="adjustPreview"></div></div>
+      <h2>Matte</h2>
+      <div class="matte-picker" id="matteOne"></div>
+      <h2>Shape</h2>
+      <div class="chips" id="ratioGroup" role="group" aria-label="Shape">
+        <button type="button" class="chip" data-ratio="16/9">Fill TV</button>
+        <button type="button" class="chip" data-ratio="4/3">4:3</button>
+        <button type="button" class="chip" data-ratio="1/1">1:1</button>
+        <button type="button" class="chip" data-ratio="9/16">9:16</button>
+        <button type="button" class="chip" data-ratio="free">Free</button>
+      </div>
+      <h2>Turn</h2>
+      <div class="chips">
+        <button type="button" class="btn btn-icon" id="rotateLeft" aria-label="Rotate left" title="Rotate left"><i data-lucide="rotate-ccw"></i></button>
+        <button type="button" class="btn btn-icon" id="rotateRight" aria-label="Rotate right" title="Rotate right"><i data-lucide="rotate-cw"></i></button>
+        <button type="button" class="btn btn-icon" id="flipH" aria-label="Flip left to right" title="Flip left to right"><i data-lucide="flip-horizontal-2"></i></button>
+        <button type="button" class="btn btn-icon" id="flipV" aria-label="Flip top to bottom" title="Flip top to bottom"><i data-lucide="flip-vertical-2"></i></button>
+        <button type="button" class="btn" id="resetCrop">Reset</button>
+      </div>
+      <button type="button" class="btn btn-primary btn-big" id="adjustNext"></button>
+    </aside>
+  </main>
+</div>
+
+<!-- ── TV settings ── -->
+<dialog class="drawer" id="settingsDrawer" aria-labelledby="settingsTitle">
+  <div class="drawer-head">
+    <h1 id="settingsTitle">TV settings</h1>
+    <button type="button" class="btn btn-icon btn-quiet" id="closeSettings" aria-label="Close"><i data-lucide="x"></i></button>
+  </div>
+  <div class="art-box" id="artBox">
+    <div class="setting"><strong id="artHead"></strong><button type="button" role="switch" aria-checked="false" class="switch art-switch" id="artModeSwitch2" aria-label="Art Mode"></button></div>
+    <p id="artNote"></p>
+  </div>
+  <section>
+    <h2>Picture</h2>
+    <div class="slider-row">
+      <label for="brightness">Brightness</label><output id="brightnessVal" for="brightness"></output>
+      <input type="range" id="brightness" min="0" max="10" value="5" />
+      <span>Darker</span><span>Brighter</span>
+    </div>
+    <div class="slider-row">
+      <label for="colorTemp">Color</label><output id="colorTempVal" for="colorTemp"></output>
+      <input type="range" id="colorTemp" min="-5" max="5" value="0" />
+      <span>Cooler</span><span>Warmer</span>
+    </div>
+    <div class="setting"><span>Adjust to room light</span><button type="button" role="switch" aria-checked="false" class="switch" id="brightnessSensor" aria-label="Adjust to room light"></button></div>
+  </section>
+  <section>
+    <h2>Slideshow</h2>
+    <div class="setting">
+      <label for="displayTimer">Change artwork every</label>
+      <select class="select" id="displayTimer">
+              <option value="off">Don't rotate</option>
+              <option value="1">1 min</option>
+              <option value="3">3 min</option>
+              <option value="5">5 min</option>
+              <option value="10">10 min</option>
+              <option value="15">15 min</option>
+              <option value="30">30 min</option>
+              <option value="60">1 hr</option>
+              <option value="180">3 hrs</option>
+              <option value="720">12 hrs</option>
+              <option value="1440">Daily</option>
+      </select>
+    </div>
+    <div class="setting"><span>Shuffle the order</span><button type="button" role="switch" aria-checked="false" class="switch" id="shuffle" aria-label="Shuffle the order"></button></div>
+  </section>
+  <section>
+    <h2>When the room is empty</h2>
+    <div class="setting">
+      <label for="motionTimer">Turn art off after</label>
+      <select class="select" id="motionTimer">
+              <option value="off">Off</option>
+              <option value="5">5 min</option>
+              <option value="15">15 min</option>
+              <option value="30">30 min</option>
+              <option value="60">1 hr</option>
+              <option value="120">2 hrs</option>
+              <option value="240">4 hrs</option>
+      </select>
+    </div>
+    <div class="setting">
+      <label for="motionSens">Motion sensitivity</label>
+      <select class="select" id="motionSens">
+              <option value="1">Low</option>
+              <option value="2">Medium</option>
+              <option value="3">High</option>
+      </select>
+    </div>
+  </section>
+  <p class="notice notice--error" id="settingsError" role="alert" hidden></p>
+  <button type="button" class="btn btn-primary btn-big" id="applySettings" hidden></button>
+  <button type="button" class="btn btn-quiet" id="discardSettings" hidden>Undo these changes</button>
+  <div class="drawer-foot">
+    <span class="tv-status" id="drawerTv"></span>
+    <button type="button" class="btn btn-quiet" id="changeTv">Use a different TV</button>
+  </div>
+</dialog>
+
+<!-- ── Confirm removal ── -->
+<dialog class="confirm" id="removeDialog" aria-labelledby="removeTitle" aria-describedby="removeText">
+  <h2 id="removeTitle"></h2>
+  <div class="confirm-thumbs" id="removeThumbs"></div>
+  <p id="removeText">This deletes from the TV itself and can't be undone.</p>
+  <div class="confirm-actions">
+    <button type="button" class="btn" id="removeCancel" autofocus>Keep</button>
+    <button type="button" class="btn btn-danger" id="removeConfirm"></button>
+  </div>
+</dialog>
+
+<script src="vendor/cropper.min.js"></script>
+<script src="vendor/lucide.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

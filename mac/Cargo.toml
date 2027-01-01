@@ -1,0 +1,38 @@
+[package]
+name = "frame-tv-art"
+version = "2.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "frame_tv"
+
+[[bin]]
+name = "frame-tv-art"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+log = "0.4"
+native-tls = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-log = "2"
+tungstenite = "0.30"
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+
+# Cargo strips build tools in release mode, and on macOS 27 the compiler then can't load them.
+[profile.release.build-override]
+strip = false
